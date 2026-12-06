@@ -1,0 +1,26 @@
+# Local SQLite & Export Artifacts
+data/*.sqlite
+data/*.sqlite-shm
+data/*.sqlite-wal
+data/cloudflare_export/
+data/r2_cache/
+
+# Secrets & Credentials (NEVER commit)
+.env
+.env.*
+!.env.example
+.dev.vars
+*.pem
+*.p8
+secrets/
+
+# Cloudflare, Vite & TanStack local build state
+node_modules/
+.wrangler/
+.tanstack/
+dist/
+
+# Python & macOS
+__pycache__/
+*.py[cod]
+.DS_Store

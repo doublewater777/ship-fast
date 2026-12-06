@@ -1,0 +1,155 @@
+/**
+ * Thin Worker facade delegating to shared `src/lib/radar-service.js`
+ * (kept for direct standalone Worker testing & backwards compatibility).
+ */
+import {
+  captureSnapshotsAtEdge,
+  checkWriteAuth,
+  enrichKeywordAtEdge,
+  getAcquisitionTargetsData,
+  getAppTrajectoryDetail,
+  getDeveloperEmpiresData,
+  getMoversAndShakersData,
+  getOpportunitiesData,
+  getOpportunityDetailData,
+  getStatsData,
+  getTrackCompetitorArenaData,
+  handleRawObject,
+  handleSyncBatch,
+  jsonResponse,
+  patrolChartsAtEdge,
+  refreshSingleAppSnapshotAtEdge,
+} from "../src/lib/radar-service.js";
+
+export default {
+  async fetch(request, env, ctx) {
+    if (request.method === "OPTIONS") return jsonResponse({ ok: true });
+    const url = new URL(request.url);
+    const path = url.pathname;
+    const country = (url.searchParams.get("country") || env.DEFAULT_COUNTRY || "US").toUpperCase();
+
+    try {
+      if (path === "/api/stats" && request.method === "GET") {
+        return jsonResponse(await getStatsData(env, country));
+      }
+      if (path === "/api/opportunities" && request.method === "GET") {
+        const sp = url.searchParams;
+        return jsonResponse(
+          await getOpportunitiesData(env, {
+            country,
+            category: sp.get("category") || "ALL",
+            signal_type: sp.get("signal_type") || "ALL",
+            min_score: Number(sp.get("min_score") || 0),
+            min_mrr: Number(sp.get("min_mrr") || 0),
+            crowding: sp.get("crowding") || "all",
+            stage: sp.get("stage") || "SCANNED",
+            cost_profile: sp.get("cost_profile") || "ALL",
+            q: sp.get("q") || "",
+            sort: sp.get("sort") || "score_desc",
+          })
+        );
+      }
+      if (path === "/api/opportunity" && request.method === "GET") {
+        const kw = url.searchParams.get("keyword") || "";
+        if (!kw.trim()) return jsonResponse({ error: "Missing keyword" }, 400);
+        const detail = await getOpportunityDetailData(env, kw, country);
+        if (!detail) return jsonResponse({ error: `Keyword not found: ${kw}` }, 404);
+        return jsonResponse(detail);
+      }
+      if (path === "/api/movers" && request.method === "GET") {
+        const sp = url.searchParams;
+        return jsonResponse(
+          await getMoversAndShakersData(env, {
+            country,
+            days: Number(sp.get("days") || 30),
+            alert_type: sp.get("alert_type") || "ALL",
+            category: sp.get("category") || "ALL",
+            q: sp.get("q") || "",
+            limit: Number(sp.get("limit") || 80),
+          })
+        );
+      }
+      if (path === "/api/empires" && request.method === "GET") {
+        const sp = url.searchParams;
+        return jsonResponse(
+          await getDeveloperEmpiresData(env, {
+            country,
+            min_apps: Number(sp.get("min_apps") || 2),
+            limit: Number(sp.get("limit") || 60),
+            q: sp.get("q") || "",
+          })
+        );
+      }
+      if (path === "/api/app-history" && request.method === "GET") {
+        const aid = url.searchParams.get("app_id") || "";
+        if (!aid.trim()) return jsonResponse({ error: "Missing app_id" }, 400);
+        const detail = await getAppTrajectoryDetail(env, aid, {
+          country,
+          days: Number(url.searchParams.get("days") || 30),
+        });
+        if (!detail) return jsonResponse({ error: `App not found: ${aid}` }, 404);
+        return jsonResponse(detail);
+      }
+      if (path === "/api/track-arena" && request.method === "GET") {
+        const kw = url.searchParams.get("keyword") || "";
+        if (!kw.trim()) return jsonResponse({ error: "Missing keyword" }, 400);
+        const arena = await getTrackCompetitorArenaData(env, kw, {
+          country,
+          days: Number(url.searchParams.get("days") || 30),
+        });
+        if (!arena) return jsonResponse({ error: `Keyword not found: ${kw}` }, 404);
+        return jsonResponse(arena);
+      }
+      if (path === "/api/acquisitions" && request.method === "GET") {
+        const sp = url.searchParams;
+        return jsonResponse(
+          await getAcquisitionTargetsData(env, {
+            country,
+            strategy: sp.get("strategy") || "ALL",
+            category: sp.get("category") || "ALL",
+            q: sp.get("q") || "",
+            limit: Number(sp.get("limit") || 60),
+          })
+        );
+      }
+      const rawMatch = path.match(/^\/api\/raw\/(app|keyword)\/([^/]+)\/([a-z0-9_]+)$/i);
+      if (rawMatch && request.method === "GET") {
+        return handleRawObject(env, rawMatch[1].toLowerCase(), rawMatch[2], rawMatch[3].toLowerCase(), country);
+      }
+      if (path === "/api/sync/batch" && request.method === "POST") {
+        return handleSyncBatch(request, env);
+      }
+      if (path === "/api/scan/trigger" && request.method === "POST") {
+        if (!checkWriteAuth(request, env)) {
+          return jsonResponse({ started: false, message: "Unauthorized" }, 401);
+        }
+        const body = await request.json().catch(() => ({}));
+        const mode = String(body.mode || "charts");
+        let p;
+        if (mode === "enrich_keyword" && body.keyword) {
+          p = enrichKeywordAtEdge(env, body.keyword, country);
+        } else if (mode === "snapshot_app" && body.app_id) {
+          p = refreshSingleAppSnapshotAtEdge(env, String(body.app_id), country);
+        } else if (mode === "snapshots") {
+          p = captureSnapshotsAtEdge(env, country, 800);
+        } else {
+          p = patrolChartsAtEdge(env, country);
+        }
+        if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(p);
+        else await p;
+        return jsonResponse({ started: true, is_running: false });
+      }
+      if (env.ASSETS && typeof env.ASSETS.fetch === "function") {
+        return env.ASSETS.fetch(request);
+      }
+      return new Response("ShipFast TanStack Start Radar", { status: 200 });
+    } catch (err) {
+      return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 500);
+    }
+  },
+  async scheduled(_event, env, ctx) {
+    const p = captureSnapshotsAtEdge(env, env.DEFAULT_COUNTRY || "US", 800);
+    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(p);
+    else await p;
+  },
+};

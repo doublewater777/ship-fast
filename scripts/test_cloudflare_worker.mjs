@@ -1,0 +1,424 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import { execFileSync } from "node:child_process";
+
+import worker from "../cloudflare/worker.js";
+
+const REPO_ROOT = path.resolve(import.meta.dirname, "..");
+
+/**
+ * Faithful Cloudflare D1 simulator enforcing real production constraints:
+ *  - Max 100 bound parameters per query
+ *  - Max 100,000 bytes SQL statement length
+ *  - Max 50 bytes per LIKE pattern
+ *  - Tracks query count per Worker invocation (<= 50 Free tier budget)
+ */
+class MockD1Database {
+  constructor(sqliteDb) {
+    this.sqlite = sqliteDb;
+    this.queryCount = 0;
+  }
+
+  resetCounter() {
+    this.queryCount = 0;
+  }
+
+  prepare(sql) {
+    const byteLen = Buffer.byteLength(sql, "utf8");
+    assert(byteLen <= 100_000, `D1 SQL statement exceeded 100KB limit: ${byteLen}`);
+    const dbRef = this;
+
+    return {
+      sql,
+      params: [],
+      bind(...vals) {
+        assert(
+          vals.length <= 100,
+          `D1 bound parameters exceeded 100 limit: ${vals.length}`
+        );
+        if (/LIKE\s+\?/i.test(sql)) {
+          for (const v of vals) {
+            if (typeof v === "string" && v.startsWith("%") && v.endsWith("%")) {
+              const pBytes = Buffer.byteLength(v, "utf8");
+              assert(
+                pBytes <= 50,
+                `D1 LIKE pattern exceeded 50-byte limit (${pBytes} bytes): ${v}`
+              );
+            }
+          }
+        }
+        this.params = vals;
+        return this;
+      },
+      async all() {
+        dbRef.queryCount += 1;
+        assert(dbRef.queryCount <= 50, `Exceeded D1 50-query Free tier limit`);
+        const stmt = dbRef.sqlite.prepare(this.sql);
+        const rows = stmt.all(...this.params);
+        return { results: rows, success: true };
+      },
+      async first() {
+        dbRef.queryCount += 1;
+        assert(dbRef.queryCount <= 50, `Exceeded D1 50-query Free tier limit`);
+        const stmt = dbRef.sqlite.prepare(this.sql);
+        const row = stmt.get(...this.params);
+        return row ?? null;
+      },
+      async run() {
+        dbRef.queryCount += 1;
+        assert(dbRef.queryCount <= 50, `Exceeded D1 50-query Free tier limit`);
+        const stmt = dbRef.sqlite.prepare(this.sql);
+        stmt.run(...this.params);
+        return { success: true };
+      },
+    };
+  }
+
+  async batch(statements) {
+    // In Cloudflare D1, `db.batch()` counts as 1 query toward invocation subrequest limit!
+    this.queryCount += 1;
+    assert(this.queryCount <= 50, `Exceeded D1 50-query Free tier limit`);
+    for (const s of statements) {
+      const stmt = this.sqlite.prepare(s.sql);
+      stmt.run(...s.params);
+    }
+    return statements.map(() => ({ success: true }));
+  }
+}
+
+class MockR2Bucket {
+  constructor(rootDir) {
+    this.rootDir = rootDir;
+    this.mem = new Map();
+  }
+
+  async put(key, value) {
+    this.mem.set(key, String(value));
+  }
+
+  async get(key) {
+    if (this.mem.has(key)) {
+      const txt = this.mem.get(key);
+      return { async text() { return txt; } };
+    }
+    const diskPath = path.join(this.rootDir, key);
+    if (fs.existsSync(diskPath)) {
+      const txt = fs.readFileSync(diskPath, "utf8");
+      return { async text() { return txt; } };
+    }
+    return null;
+  }
+}
+
+test("Cloudflare Worker + D1 + R2 + Glisse Static Assets end-to-end verification", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cf-radar-test-"));
+  try {
+    // 1. Export real data subset (top 120 apps + all 280 keywords + reviews) via export_to_cloudflare.py
+    execFileSync(
+      "python3",
+      [
+        path.join(REPO_ROOT, "scripts", "export_to_cloudflare.py"),
+        "--out-dir",
+        tmpDir,
+        "--max-apps",
+        "120",
+      ],
+      { cwd: REPO_ROOT }
+    );
+
+    // 2. Initialize simulated D1 with `0001_init_radar.sql` and import all SQL chunks
+    const sqlite = new DatabaseSync(":memory:");
+    const migrationSql = fs.readFileSync(
+      path.join(REPO_ROOT, "cloudflare", "migrations", "0001_init_radar.sql"),
+      "utf8"
+    );
+    sqlite.exec(migrationSql);
+
+    const chunksDir = path.join(tmpDir, "d1_chunks");
+    const chunkFiles = fs.readdirSync(chunksDir).filter((f) => f.endsWith(".sql")).sort();
+    assert(chunkFiles.length >= 1, "Expected at least 1 exported D1 SQL chunk");
+
+    for (const cf of chunkFiles) {
+      const fullPath = path.join(chunksDir, cf);
+      const stat = fs.statSync(fullPath);
+      assert(stat.size < 100_000, `Chunk ${cf} exceeded D1 100KB cap: ${stat.size}`);
+      sqlite.exec(fs.readFileSync(fullPath, "utf8"));
+    }
+
+    const d1 = new MockD1Database(sqlite);
+    const r2 = new MockR2Bucket(path.join(tmpDir, "r2_objects"));
+
+    const env = {
+      DB: d1,
+      RAW_BUCKET: r2,
+      DEFAULT_COUNTRY: "US",
+      RADAR_ADMIN_TOKEN: "secret-123",
+      ASSETS: {
+        async fetch() {
+          return new Response("<!doctype html><html><title>TanStack Start + Liquid Glass</title></html>", {
+            status: 200,
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          });
+        },
+      },
+    };
+
+    // 3. Test GET /api/stats (<= 5 D1 queries)
+    d1.resetCounter();
+    const statsResp = await worker.fetch(new Request("http://edge.local/api/stats"), env, {});
+    assert.equal(statsResp.status, 200);
+    const statsJson = await statsResp.json();
+    assert.equal(statsJson.storage_backend, "cloudflare-d1+r2");
+    assert.equal(statsJson.task_stages.DONE, 224);
+    assert.equal(statsJson.total_unique_apps, 120);
+    assert(d1.queryCount <= 6, `Expected <=6 D1 queries on /api/stats, got ${d1.queryCount}`);
+
+    // 4. Test GET /api/opportunities including 50-byte UTF-8 LIKE truncation safety
+    d1.resetCounter();
+    const longQuery = encodeURIComponent("超长中文与英文混合搜索词验证不会触发D1五十字节LIKE上限car maintenance tracker");
+    const oppResp = await worker.fetch(
+      new Request(`http://edge.local/api/opportunities?signal_type=pain_gap&q=${longQuery}`),
+      env,
+      {}
+    );
+    assert.equal(oppResp.status, 200);
+    assert(d1.queryCount <= 5, `Expected <=5 D1 queries on /api/opportunities, got ${d1.queryCount}`);
+
+    // Standard top opportunities fetch
+    d1.resetCounter();
+    const topResp = await worker.fetch(
+      new Request("http://edge.local/api/opportunities?min_score=85"),
+      env,
+      {}
+    );
+    const topJson = await topResp.json();
+    assert(topJson.count > 10, "Expected >10 high-scoring opportunities");
+    assert(topJson.items[0].cursor_brief_preview.includes("立项上下文"));
+    assert(topJson.items[0].market_estimate, "Expected market_estimate on opportunity list item");
+
+    // 4b. Test MRR descending sort & min_mrr threshold filter
+    d1.resetCounter();
+    const mrrResp = await worker.fetch(
+      new Request("http://edge.local/api/opportunities?sort=mrr_desc&min_mrr=1000"),
+      env,
+      {}
+    );
+    assert.equal(mrrResp.status, 200);
+    const mrrJson = await mrrResp.json();
+    for (let i = 0; i < mrrJson.items.length; i += 1) {
+      assert(
+        mrrJson.items[i].market_estimate.mrr_mid >= 1000,
+        "Expected every filtered item to meet min_mrr >= 1000"
+      );
+      if (i > 0) {
+        assert(
+          mrrJson.items[i - 1].market_estimate.mrr_mid >= mrrJson.items[i].market_estimate.mrr_mid,
+          "Expected descending mrr_mid sort order"
+        );
+      }
+    }
+
+    // 5. Test GET /api/opportunity detail + R2 raw JSON retrieval
+    d1.resetCounter();
+    const firstWithComp = topJson.items.find((it) => (it.top_competitors || []).length > 0);
+    assert(firstWithComp, "Expected at least one opportunity with exported top competitors");
+
+    const detResp = await worker.fetch(
+      new Request(`http://edge.local/api/opportunity?keyword=${encodeURIComponent(firstWithComp.keyword)}`),
+      env,
+      {}
+    );
+    assert.equal(detResp.status, 200);
+    const detJson = await detResp.json();
+    const comp0 = detJson.competitors[0];
+    assert(comp0.has_raw_lookup, "Expected competitor to have R2 lookup flag");
+    assert(comp0.revenue_estimate, "Expected revenue_estimate on competitor detail");
+    assert(
+      comp0.revenue_estimate.monthly_downloads_high >= comp0.revenue_estimate.monthly_downloads_low,
+      "Expected valid download range"
+    );
+    assert(detJson.market_estimate, "Expected market_estimate on opportunity detail");
+
+    const rawResp = await worker.fetch(
+      new Request(`http://edge.local${comp0.raw_urls.lookup}`),
+      env,
+      {}
+    );
+    assert.equal(rawResp.status, 200);
+    const rawLookup = await rawResp.json();
+    assert.equal(String(rawLookup.trackId), String(comp0.app_id));
+
+    // 6. Test POST /api/sync/batch auth & batch write to D1 + R2
+    const unauthResp = await worker.fetch(
+      new Request("http://edge.local/api/sync/batch", { method: "POST", body: "{}" }),
+      env,
+      {}
+    );
+    assert.equal(unauthResp.status, 401);
+
+    d1.resetCounter();
+    const syncResp = await worker.fetch(
+      new Request("http://edge.local/api/sync/batch", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer secret-123",
+        },
+        body: JSON.stringify({
+          r2_objects: [{ key: "apps/US/999999/web.json", payload: { hello: "liquid-glass" } }],
+          table: "scan_runs",
+          rows: [{ country: "US", started_at: "2026-12-04T00:00:00Z", status: "COMPLETED", notes: "edge-sync" }],
+        }),
+      }),
+      env,
+      {}
+    );
+    assert.equal(syncResp.status, 200);
+    const syncOut = await syncResp.json();
+    assert.equal(syncOut.d1_rows_upserted, 1);
+    assert.equal(syncOut.r2_objects_written, 1);
+
+    // 7. Test 7–30d Movers & Shakers Anomaly Detection via `app_snapshots`
+    const { getMoversAndShakersData, getDeveloperEmpiresData } = await import(
+      "../src/lib/radar-service.js"
+    );
+    const pastDate = new Date(Date.now() - 10 * 86400 * 1000).toISOString().slice(0, 10);
+    const todayDate = new Date().toISOString().slice(0, 10);
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT OR REPLACE INTO app_snapshots (
+           app_id, country, snapshot_date, rating_count, rating, best_search_rank, chart_rank, chart_type, captured_at
+         ) VALUES (?, 'US', ?, ?, 4.5, 9, 58, 'Utilities:topgrossingapplications', ?)`
+      ).bind(String(comp0.app_id), pastDate, Math.max(0, Number(comp0.rating_count || 50) - 42), `${pastDate}T00:00:00Z`),
+      env.DB.prepare(
+        `INSERT OR REPLACE INTO app_snapshots (
+           app_id, country, snapshot_date, rating_count, rating, best_search_rank, chart_rank, chart_type, captured_at
+         ) VALUES (?, 'US', ?, ?, 4.6, 2, 19, 'Utilities:topgrossingapplications', ?)`
+      ).bind(String(comp0.app_id), todayDate, Number(comp0.rating_count || 50) + 18, `${todayDate}T00:00:00Z`),
+    ]);
+
+    const moversOut = await getMoversAndShakersData(env, { country: "US", days: 30 });
+    assert(moversOut.items.length > 0, "Expected movers anomaly items from app_snapshots");
+    const targetMover = moversOut.items.find((x) => String(x.app_id) === String(comp0.app_id));
+    assert(targetMover, "Expected seeded multi-day app to trigger mover alert");
+    assert(targetMover.has_multi_snapshot, "Expected has_multi_snapshot=true");
+    assert(targetMover.rating_delta >= 18, `Expected positive rating_delta, got ${targetMover.rating_delta}`);
+    assert.equal(targetMover.chart_rank_delta, 39, "Expected +39 chart rank jump (#58 -> #19)");
+    assert.equal(targetMover.search_rank_delta, 7, "Expected +7 search rank jump (#9 -> #2)");
+    assert(targetMover.sparkline.length >= 2, "Expected >=2 points in sparkline");
+
+    const empOut = await getDeveloperEmpiresData(env, { country: "US", min_apps: 2 });
+    assert(Array.isArray(empOut.empires), "Expected developer empires array");
+
+    // 7b. Test GET /api/app-history 30-day dual-axis trajectory + version release milestones
+    const v1Date = new Date(Date.now() - 18 * 86400 * 1000).toISOString();
+    const v2Date = new Date(Date.now() - 4 * 86400 * 1000).toISOString();
+    await env.DB.prepare(
+      "UPDATE apps SET version_history_json = ? WHERE app_id = ? AND country = 'US'"
+    )
+      .bind(
+        JSON.stringify([
+          { version: "2.4.0", release_date: v2Date, release_notes: "Added interactive Lock Screen widgets and faster sync." },
+          { version: "2.3.0", release_date: v1Date, release_notes: "Bug fixes and performance improvements." },
+        ]),
+        String(comp0.app_id)
+      )
+      .run();
+
+    d1.resetCounter();
+    const histResp = await worker.fetch(
+      new Request(`http://edge.local/api/app-history?app_id=${encodeURIComponent(comp0.app_id)}&days=30`),
+      env,
+      {}
+    );
+    assert.equal(histResp.status, 200);
+    assert(d1.queryCount <= 6, `Expected <=6 D1 queries on /api/app-history, got ${d1.queryCount}`);
+    const histJson = await histResp.json();
+    assert.equal(String(histJson.app.app_id), String(comp0.app_id));
+    assert(histJson.snapshots.length >= 2, "Expected >=2 snapshots in 30d app trajectory");
+    assert(histJson.summary.rating_delta >= 18, "Expected rating_delta >= 18 in trajectory summary");
+    assert.equal(histJson.summary.chart_rank_delta, 39, "Expected +39 chart rank jump in trajectory summary");
+    assert(histJson.version_events.length >= 2, "Expected >=2 version release milestones");
+    assert(histJson.summary.releases_in_window >= 2, "Expected >=2 version releases inside 30d window");
+
+    // 7c. Test Top-5 Competitor Arena & 6-Axis Moat Matrix (/api/track-arena)
+    const arenaKeyword = topJson.items[0].keyword;
+    const arenaResp = await worker.fetch(
+      new Request(
+        `http://edge.local/api/track-arena?keyword=${encodeURIComponent(arenaKeyword)}&days=30`
+      ),
+      env,
+      {}
+    );
+    assert.equal(arenaResp.status, 200);
+    const arenaJson = await arenaResp.json();
+    assert.equal(arenaJson.keyword, arenaKeyword);
+    assert(Array.isArray(arenaJson.competitors) && arenaJson.competitors.length >= 1, "Expected >=1 arena competitor");
+    assert(arenaJson.concentration && typeof arenaJson.concentration.hhi_index === "number", "Expected HHI index");
+    assert(arenaJson.competitors[0].moat && typeof arenaJson.competitors[0].moat.scale === "number", "Expected 6-axis moat scores");
+
+    // 7d. Test Distressed Cash-Cow M&A & ASA Conquest Radar (/api/acquisitions)
+    const acqResp = await worker.fetch(
+      new Request("http://edge.local/api/acquisitions?strategy=all&limit=25"),
+      env,
+      {}
+    );
+    assert.equal(acqResp.status, 200);
+    const acqJson = await acqResp.json();
+    assert(acqJson.summary && typeof acqJson.summary.total_qualified === "number", "Expected M&A summary telemetry");
+    assert(Array.isArray(acqJson.items), "Expected M&A items array");
+    if (acqJson.items.length > 0) {
+      assert(typeof acqJson.items[0].deal_score === "number", "Expected M&A deal_score");
+      assert(acqJson.items[0].ma_economics && acqJson.items[0].ma_economics.est_net_arr_usd >= 0, "Expected M&A valuation economics");
+    }
+
+    // 7e. Test ShipFast Execution Blueprint & Venture Portfolio Capital Allocator
+    const {
+      buildExecutionBlueprint,
+      selectOptimalVentureBasket,
+      simulateVenturePortfolio,
+      buildPortfolioIcDeckMarkdown,
+    } = await import("../src/lib/venture-intelligence.js");
+    const detailRespForBlueprint = await worker.fetch(
+      new Request(
+        `http://edge.local/api/opportunity?keyword=${encodeURIComponent(arenaKeyword)}`
+      ),
+      env,
+      {}
+    );
+    const detailForBp = await detailRespForBlueprint.json();
+    const blueprint = buildExecutionBlueprint(detailForBp);
+    assert.equal(blueprint.aso_locales.length, 6, "Expected 6 Tier-1 ASO locale packs");
+    assert(
+      blueprint.aso_locales.every(
+        (l) => l.app_name.length <= 30 && l.subtitle.length <= 30 && l.keywords_100.length <= 100
+      ),
+      "Expected strict App Store Connect char limits"
+    );
+    assert(
+      blueprint.storekit_config && Array.isArray(blueprint.storekit_config.subscriptionGroups),
+      "Expected StoreKit 2 configuration JSON"
+    );
+    assert.equal(blueprint.asa_campaigns.length, 4, "Expected 4 ASA campaigns");
+
+    const basket = selectOptimalVentureBasket(topJson.items, 5);
+    assert(basket.length >= 1 && basket.length <= 5, "Expected optimal hedged venture basket");
+    const sim = simulateVenturePortfolio(basket, { horizonMonths: 12, rdCostPerApp: 3500, monthlyAsaPerApp: 600, targetCapturePct: 12, exitMultiple: 3.8 });
+    assert.equal(sim.timeline.length, 12, "Expected 12-month capital waterfall");
+    assert(sim.projected_exit_valuation_usd > 0, "Expected positive portfolio exit valuation");
+    const lpMemo = buildPortfolioIcDeckMarkdown(sim);
+    assert(lpMemo.includes("ShipFast") && lpMemo.length > 200, "Expected LP IC Memorandum markdown");
+
+    // 8. Test Static Assets SPA fallback
+    const spaResp = await worker.fetch(new Request("http://edge.local/"), env, {});
+    assert.equal(spaResp.status, 200);
+    const spaHtml = await spaResp.text();
+    assert(spaHtml.includes("Liquid Glass"));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -1,0 +1,2837 @@
+/**
+ * ShipFast Opportunity Radar — Shared Cloudflare D1 + R2 Lossless Data Service
+ *
+ * Used directly by:
+ *  - TanStack Start Server Functions (`src/routes/index.tsx` SSR loader)
+ *  - TanStack Start Server Routes (`src/routes/api/*`)
+ *  - Custom Cloudflare Worker Cron Entrypoint (`src/server.ts` `scheduled()`)
+ *  - Offline Node.js D1/R2 integration tests (`scripts/test_cloudflare_worker.mjs`)
+ */
+
+import {
+  aggregateMarketEstimate,
+  estimateAppRevenue,
+  formatCompactCount,
+  formatCompactUsd,
+} from "./revenue-estimator.js";
+
+export const SIGNAL_LABELS = {
+  rising_velocity: "🚀 新秀黑马（上线≤120天快速起量）",
+  pain_gap: "🔥 痛点缝隙（有量但评分<4.0或断更）",
+  niche_keyword_gap: "🎯 长尾词红利（大词下拉且竞争骤降）",
+  localization_arbitrage: "🌍 跨区套利（头部仅英语缺德日法西）",
+};
+
+const TARGET_GENRES = {
+  6002: "Utilities",
+  6007: "Productivity",
+  6008: "Photo & Video",
+  6012: "Lifestyle",
+  6013: "Health & Fitness",
+};
+
+export function jsonResponse(payload, status = 200) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    },
+  });
+}
+
+function parseJsonCol(raw, fallback) {
+  if (!raw || typeof raw !== "string") return fallback;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+function formatMb(bytesVal) {
+  if (bytesVal === null || bytesVal === undefined) return null;
+  const n = Number(bytesVal);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function safeLikePattern(input, maxInnerBytes = 42) {
+  const clean = String(input || "").trim().toLowerCase();
+  if (!clean) return "";
+  const enc = new TextEncoder();
+  let out = "";
+  for (const ch of clean) {
+    if (enc.encode(out + ch).length > maxInnerBytes) break;
+    out += ch;
+  }
+  return `%${out}%`;
+}
+
+function slugifyKeyword(kw) {
+  return encodeURIComponent(String(kw || "").trim().toLowerCase());
+}
+
+function isAppRisingStar(app) {
+  const age = app.age_days !== null && app.age_days !== undefined ? Number(app.age_days) : null;
+  const ratings = Number(app.rating_count || 0);
+  if (age !== null && age <= 120) {
+    const daily = ratings / Math.max(age, 7);
+    if (ratings >= 15 || daily >= 0.4 || app.best_chart_rank) return true;
+  }
+  if (age !== null && age <= 180 && app.best_chart_rank && Number(app.best_chart_rank) <= 100) {
+    return true;
+  }
+  return false;
+}
+
+export function buildCursorContextMarkdown(task, competitors, painQuotes) {
+  const kw = task.keyword;
+  const cat = task.category;
+  const score = Number(task.opportunity_score || 0).toFixed(1);
+  const bd = task.score_breakdown || {};
+  const sigKeys = task.signal_types || parseJsonCol(task.signal_types_json, []);
+  const sigSummary = sigKeys.length
+    ? sigKeys.map((k) => SIGNAL_LABELS[k] || k).join(" · ")
+    : "常规评估赛道";
+
+  const costLabel =
+    task.cost_profile === "on_device"
+      ? "纯本地运算（SwiftData + CloudKit，零云端 API 边际成本）"
+      : "单次轻量多模态 API 调用（仅在关键录入瞬间触发，严控 Token 成本）";
+
+  const parentSuffix =
+    task.parent_median_ratings !== null && task.parent_median_ratings !== undefined
+      ? `（对比母词 \`${task.source_seed}\` 中位评分数 \`${task.parent_median_ratings}\`，竞争度比值 \`${task.niche_gap_ratio}\`）`
+      : "";
+
+  const lines = [
+    `# 出海 iOS 订阅工具立项上下文：${kw}`,
+    "",
+    "## 1. 机会雷达选品快照（四大信号诊断）",
+    `- **命中机会信号**：**${sigSummary}**`,
+    `- **目标核心词**：\`${kw}\`（源种子词：\`${task.source_seed || kw}\`，层级：\`depth=${task.depth || 0}\`）`,
+    `- **App Store 分类**：${cat}（Genre ID: \`${task.genre_id}\`）`,
+    `- **独立开发者胜率分**：**${score} / 100** （真实需求 \`${bd.demand_25 ?? 0}/25\` · 老品痛点 \`${bd.pain_gap_30 ?? 0}/30\` · 长尾与语系套利 \`${bd.competition_arbitrage_25 ?? 0}/25\` · 交付安全 \`${bd.execution_safety_20 ?? 0}/20\`）`,
+    `- **前 20 名评分数中位数**：\`${task.median_rating_count || 0}\`${parentSuffix}`,
+    `- **新秀黑马数（≤120天起量包）**：\`${task.rising_star_count || 0}\` 款 | **近90天低评跟风新包**：\`${task.clone_stampede_count || 0}\` 款`,
+    `- **推荐技术与成本形态**：${costLabel}`,
+    "",
+    "## 2. 头部真实竞品全维软肋与定价基准",
+  ];
+
+  if (competitors && competitors.length > 0) {
+    lines.push(
+      "| 排名 | 竞品名称与副标题 | 角色与矩阵 | 总评分 / 当前版评分 | 估算月下载 / 月收入 MRR | 距上次更新 | 缺失高付费语系 | 已提取内购档位 |",
+      "| :- | :- | :- | :- | :- | :- | :- | :- |"
+    );
+    for (const comp of competitors.slice(0, 6)) {
+      const missing = (comp.missing_tier1_locales || []).join(", ") || "齐全";
+      const tiers = comp.iap_tiers || [];
+      const tierStr = tiers.length
+        ? tiers.slice(0, 3).map((t) => `${t.title} ${t.price}`).join(" / ")
+        : comp.has_iap_badge
+          ? "含内购（待抓明细）"
+          : "未提取/纯免";
+      const staleDays = comp.days_since_update;
+      const staleStr = staleDays !== null && staleDays !== undefined ? `${staleDays} 天前` : "未知";
+      const rVal = comp.rating ?? "-";
+      let rCell = `${rVal}★ (${comp.rating_count || 0})`;
+      if (comp.current_version_rating && comp.current_version_rating !== comp.rating) {
+        rCell += ` / 现版${comp.current_version_rating}★`;
+      }
+      let roleTag = comp.is_rising_star
+        ? "🚀 新秀黑马"
+        : (comp.rating !== null && Number(comp.rating) < 4.0) ||
+            (staleDays !== null && Number(staleDays) >= 270)
+          ? "🔥 低分/断更靶子"
+          : "常规竞品";
+      if ((comp.artist_app_count_in_db || 1) >= 2) {
+        roleTag += ` · 同厂${comp.artist_app_count_in_db}包`;
+      }
+      const sub = comp.subtitle ? ` — *${comp.subtitle}*` : "";
+      const est = comp.revenue_estimate || estimateAppRevenue(comp);
+      const revCell =
+        est.mrr_mid > 0
+          ? `${formatCompactCount(est.monthly_downloads_low)}–${formatCompactCount(est.monthly_downloads_high)} / ${formatCompactUsd(est.mrr_low)}–${formatCompactUsd(est.mrr_high)}`
+          : `${formatCompactCount(est.monthly_downloads_low)}–${formatCompactCount(est.monthly_downloads_high)} / 未抓内购`;
+      lines.push(
+        `| #${comp.rank} | ${comp.name} (\`id${comp.app_id}\`)${sub} | ${roleTag} | ${rCell} | ${revCell} | ${staleStr} | ${missing} | ${tierStr} |`
+      );
+    }
+
+    const withDesc = competitors.slice(0, 3).filter((c) => c.description);
+    if (withDesc.length > 0) {
+      lines.push("", "### 头部竞品官方功能定位摘录（Apple 商店原文）");
+      for (const c of withDesc) {
+        const cleanDesc = String(c.description).replace(/\s+/g, " ").trim().slice(0, 220);
+        const webNote = c.seller_url ? ` | 官网: ${c.seller_url}` : "";
+        lines.push(`- **#${c.rank} ${c.name}**（v${c.version || "?"}${webNote}）：${cleanDesc}...`);
+      }
+    }
+  } else {
+    lines.push("- 当前关键词尚未执行竞品抓取。");
+  }
+
+  lines.push("", "## 3. 真实用户 1–2 星差评痛点证据（MVP 必须针对性解决）");
+  if (painQuotes && painQuotes.length > 0) {
+    painQuotes.slice(0, 6).forEach((q, idx) => {
+      const bodyClean = String(q.body || "").replace(/\s+/g, " ").trim();
+      lines.push(
+        `${idx + 1}. **[${q.app_name || "竞品"} · ${q.rating}★ · ${q.days_ago ?? "?"}天前]** *${q.title || ""}* — "${bodyClean}"`
+      );
+    });
+  } else {
+    lines.push("- 暂无已入库的 1–2 星文字差评样本。");
+  }
+
+  lines.push(
+    "",
+    "## 4. 交付给 Coding Agent 的产品与架构约束",
+    "- **差异化切入指令（The Wedge）**：直接针对上方命中的机会信号、竞品功能定位盲区与 1–2 星差评断层，设计 15 秒内跑通核心爽点的极简工作流。",
+    "- **混合变现结构**：采用 StoreKit 2 / RevenueCat 混合付费墙（月订冲刺卡 + 主推年订含免费试用 + Lifetime 终身买断锚点），底部严格展示恢复购买、EULA 与隐私政策以符合 Apple Guideline 3.1.2。",
+    "- **原生“苹果味”护城河（防 Guideline 4.2 / 4.3 拒审）**：免注册登录（SwiftData 本地优先 + iCloud 同步），提供至少 1 个高实用度桌面/锁屏 Widget、CoreSpotlight 系统搜索与克制的 Haptics 震动反馈。",
+    "- **首发多语系套利**：基于上方竞品缺失的一线语系，通过 `Localizable.xcstrings` 与 `asc` CLI 同步准备美英及缺失语系（DE / JA / FR / ES）的本地化元数据。",
+    "",
+    "请先基于以上真实市场上下文，输出：",
+    "1. 严格克制的 3–4 个核心页面信息架构与「本期不做（Non-goals）」清单；",
+    "2. SwiftData 核心数据模型代码；",
+    "3. 针对上述差评痛点改写的 3 屏 Onboarding 与混合付费墙英文文案。"
+  );
+
+  return lines.join("\n") + "\n";
+}
+
+export function checkWriteAuth(request, env) {
+  const expected = env?.RADAR_ADMIN_TOKEN;
+  if (!expected) return true;
+  const auth = request.headers.get("Authorization") || "";
+  if (auth === `Bearer ${expected}`) return true;
+  const url = new URL(request.url);
+  return url.searchParams.get("token") === expected;
+}
+
+let _schemaReady = false;
+
+export async function ensureD1Schema(env) {
+  if (_schemaReady || !env?.DB) return;
+  try {
+    await env.DB.prepare("SELECT 1 FROM keyword_tasks LIMIT 1").first();
+    _schemaReady = true;
+  } catch (err) {
+    const msg = String(err?.message || err || "");
+    if (!msg.includes("no such table")) throw err;
+    await env.DB.batch([
+      env.DB.prepare("CREATE TABLE IF NOT EXISTS scan_runs (run_id INTEGER PRIMARY KEY AUTOINCREMENT, country TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT, status TEXT NOT NULL DEFAULT 'RUNNING', notes TEXT)"),
+      env.DB.prepare("CREATE TABLE IF NOT EXISTS keyword_tasks (keyword TEXT NOT NULL, country TEXT NOT NULL, seed_order INTEGER NOT NULL DEFAULT 999, source_seed TEXT NOT NULL, category TEXT NOT NULL, genre_id INTEGER NOT NULL, intent_type TEXT DEFAULT 'tracker_log', cost_profile TEXT DEFAULT 'on_device', depth INTEGER NOT NULL DEFAULT 0, hint_rank INTEGER, stage TEXT NOT NULL DEFAULT 'PENDING', attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, ranking_source TEXT, result_count INTEGER DEFAULT 0, median_rating_count INTEGER DEFAULT 0, parent_median_ratings INTEGER, niche_gap_ratio REAL, clone_stampede_count INTEGER DEFAULT 0, is_vibe_coding_crowded INTEGER DEFAULT 0, rising_star_count INTEGER DEFAULT 0, pain_target_count INTEGER DEFAULT 0, top5_missing_locale_avg REAL DEFAULT 0.0, max_monthly_reviews REAL DEFAULT 0.0, signal_types_json TEXT DEFAULT '[]', opportunity_score REAL DEFAULT 0.0, score_breakdown_json TEXT, has_raw_hints INTEGER DEFAULT 0, has_raw_search INTEGER DEFAULT 0, r2_hints_key TEXT, r2_search_key TEXT, updated_at TEXT NOT NULL, completed_at TEXT, PRIMARY KEY (keyword, country))"),
+      env.DB.prepare("CREATE TABLE IF NOT EXISTS keyword_hints (keyword TEXT NOT NULL, country TEXT NOT NULL, rank INTEGER NOT NULL, hint_term TEXT NOT NULL, priority INTEGER, is_enqueued INTEGER DEFAULT 0, raw_json TEXT, captured_at TEXT NOT NULL, PRIMARY KEY (keyword, country, rank))"),
+      env.DB.prepare("CREATE TABLE IF NOT EXISTS apps (app_id TEXT NOT NULL, country TEXT NOT NULL, bundle_id TEXT, name TEXT, censored_name TEXT, subtitle TEXT, promotional_text TEXT, artist_id INTEGER, seller_name TEXT, artist_name TEXT, artist_view_url TEXT, seller_url TEXT, support_url TEXT, privacy_policy_url TEXT, primary_genre TEXT, primary_genre_id INTEGER, genres_json TEXT, genre_ids_json TEXT, download_price REAL DEFAULT 0.0, formatted_price TEXT, currency TEXT, rating REAL, rating_count INTEGER DEFAULT 0, current_version_rating REAL, current_version_rating_count INTEGER, release_date TEXT, age_days INTEGER, last_updated TEXT, days_since_update INTEGER, version TEXT, minimum_os_version TEXT, file_size_bytes INTEGER, content_advisory_rating TEXT, advisories_json TEXT, supported_devices_json TEXT, features_json TEXT, is_game_center_enabled INTEGER, is_vpp_licensed INTEGER, artwork_palette_json TEXT, icon_url_60 TEXT, icon_url_100 TEXT, icon_url_512 TEXT, screenshot_urls_json TEXT, ipad_screenshot_urls_json TEXT, appletv_screenshot_urls_json TEXT, video_previews_json TEXT, description TEXT, release_notes TEXT, chart_summary TEXT, languages_json TEXT, language_count INTEGER DEFAULT 0, missing_tier1_locales_json TEXT, store_url TEXT, has_iap_badge INTEGER DEFAULT 0, iap_tiers_json TEXT, chart_position_json TEXT, version_history_json TEXT, privacy_types_json TEXT, rating_histogram_json TEXT, similar_apps_json TEXT, more_by_developer_json TEXT, in_app_events_json TEXT, editorial_items_json TEXT, featured_reviews_json TEXT, capabilities_json TEXT, written_reviews_last_30d INTEGER, est_monthly_written_reviews REAL, low_star_sample_count INTEGER, best_chart_rank INTEGER, best_chart_type TEXT, has_raw_lookup INTEGER DEFAULT 0, has_raw_chart INTEGER DEFAULT 0, has_raw_web INTEGER DEFAULT 0, r2_lookup_key TEXT, r2_chart_key TEXT, r2_web_key TEXT, deep_fetched_at TEXT, web_fetched_at TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (app_id, country))"),
+      env.DB.prepare("CREATE TABLE IF NOT EXISTS keyword_app_rankings (keyword TEXT NOT NULL, country TEXT NOT NULL, search_rank INTEGER NOT NULL, app_id TEXT NOT NULL, ranking_source TEXT, captured_at TEXT NOT NULL, PRIMARY KEY (keyword, country, search_rank))"),
+      env.DB.prepare("CREATE TABLE IF NOT EXISTS app_snapshots (app_id TEXT NOT NULL, country TEXT NOT NULL, snapshot_date TEXT NOT NULL, rating_count INTEGER DEFAULT 0, rating REAL, best_search_rank INTEGER, chart_rank INTEGER, chart_type TEXT, captured_at TEXT NOT NULL, PRIMARY KEY (app_id, country, snapshot_date))"),
+      env.DB.prepare("CREATE TABLE IF NOT EXISTS app_reviews (app_id TEXT NOT NULL, country TEXT NOT NULL, review_id TEXT NOT NULL, author_name TEXT, author_uri TEXT, rating INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, version TEXT, vote_sum INTEGER DEFAULT 0, vote_count INTEGER DEFAULT 0, review_updated TEXT NOT NULL, days_ago INTEGER, r2_raw_key TEXT, captured_at TEXT NOT NULL, PRIMARY KEY (app_id, country, review_id))"),
+      env.DB.prepare("CREATE TABLE IF NOT EXISTS pain_reviews (app_id TEXT NOT NULL, country TEXT NOT NULL, rating INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, version TEXT, review_updated TEXT NOT NULL, days_ago INTEGER, captured_at TEXT NOT NULL, PRIMARY KEY (app_id, country, review_updated, title))"),
+      env.DB.prepare("CREATE TABLE IF NOT EXISTS app_relations (source_app_id TEXT NOT NULL, country TEXT NOT NULL, relation_type TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0, target_app_id TEXT NOT NULL, target_name TEXT, target_subtitle TEXT, target_icon_url TEXT, target_store_url TEXT, raw_json TEXT, captured_at TEXT NOT NULL, PRIMARY KEY (source_app_id, country, relation_type, target_app_id))")
+    ]);
+    _schemaReady = true;
+  }
+}
+
+export async function getStatsData(env, country = "US") {
+  await ensureD1Schema(env);
+  const cc = country.toUpperCase();
+
+  const stageRows = await env.DB.prepare(
+    "SELECT stage, COUNT(*) AS cnt FROM keyword_tasks WHERE country = ? GROUP BY stage"
+  )
+    .bind(cc)
+    .all();
+
+  const catRows = await env.DB.prepare(
+    `SELECT category,
+            COUNT(*) AS total_cnt,
+            SUM(CASE WHEN stage IN ('DONE', 'SKIPPED_LOW_SIGNAL') THEN 1 ELSE 0 END) AS scanned_cnt
+     FROM keyword_tasks
+     WHERE country = ?
+     GROUP BY category
+     ORDER BY category ASC`
+  )
+    .bind(cc)
+    .all();
+
+  const sigRows = await env.DB.prepare(
+    "SELECT signal_types_json FROM keyword_tasks WHERE country = ? AND stage = 'DONE'"
+  )
+    .bind(cc)
+    .all();
+
+  const kpiRow = await env.DB.prepare(
+    `SELECT
+       (SELECT COUNT(*) FROM apps WHERE country = ?) AS total_apps,
+       (SELECT COUNT(*) FROM apps WHERE country = ? AND has_raw_lookup = 1) AS full_lookup_apps,
+       (SELECT COUNT(*) FROM apps WHERE country = ? AND has_raw_chart = 1) AS chart_raw_apps,
+       (SELECT COUNT(*) FROM apps WHERE country = ? AND has_raw_web = 1) AS web_raw_apps,
+       (SELECT COUNT(*) FROM (SELECT artist_id FROM apps WHERE country = ? AND artist_id IS NOT NULL GROUP BY artist_id HAVING COUNT(*) >= 2)) AS multi_dev_cnt,
+       (SELECT COUNT(*) FROM pain_reviews WHERE country = ?) AS pain_cnt,
+       (SELECT COUNT(*) FROM app_reviews WHERE country = ?) AS all_rev_cnt,
+       (SELECT COUNT(*) FROM app_relations WHERE country = ?) AS rel_cnt`
+  )
+    .bind(cc, cc, cc, cc, cc, cc, cc, cc)
+    .first();
+
+  const taskStages = {};
+  for (const r of stageRows.results || []) {
+    taskStages[r.stage] = Number(r.cnt || 0);
+  }
+
+  const signalCounts = {
+    rising_velocity: 0,
+    pain_gap: 0,
+    niche_keyword_gap: 0,
+    localization_arbitrage: 0,
+  };
+  for (const r of sigRows.results || []) {
+    const arr = parseJsonCol(r.signal_types_json, []);
+    for (const k of arr) {
+      if (k in signalCounts) signalCounts[k] += 1;
+    }
+  }
+
+  return {
+    country: cc,
+    storage_backend: "cloudflare-d1+r2",
+    db_file: "ship-fast-radar-db (D1) + ship-fast-radar-raw (R2)",
+    task_stages: taskStages,
+    signal_counts: signalCounts,
+    total_unique_apps: Number(kpiRow?.total_apps || 0),
+    apps_with_full_lookup: Number(kpiRow?.full_lookup_apps || 0),
+    apps_with_chart_raw: Number(kpiRow?.chart_raw_apps || 0),
+    web_enriched_apps: Number(kpiRow?.web_raw_apps || 0),
+    multi_app_developers: Number(kpiRow?.multi_dev_cnt || 0),
+    stored_pain_quotes: Number(kpiRow?.pain_cnt || 0),
+    stored_all_reviews: Number(kpiRow?.all_rev_cnt || 0),
+    stored_app_relations: Number(kpiRow?.rel_cnt || 0),
+    categories: catRows.results || [],
+    scanner: { is_running: false, active_mode: "", last_error: null },
+  };
+}
+
+export async function getOpportunitiesData(env, opts = {}) {
+  await ensureD1Schema(env);
+  const cc = (opts.country || env.DEFAULT_COUNTRY || "US").toUpperCase();
+  const category = opts.category || "ALL";
+  const signalType = opts.signal_type || "ALL";
+  const minScore = Number(opts.min_score || 0);
+  const minMrr = Number(opts.min_mrr || 0);
+  const crowding = opts.crowding || "all";
+  const stageMode = opts.stage || "SCANNED";
+  const costProfile = opts.cost_profile || "ALL";
+  const searchQ = opts.q || "";
+  const sortBy = opts.sort || "score_desc";
+
+  const where = ["t.country = ?"];
+  const params = [cc];
+
+  if (stageMode === "SCANNED" || stageMode === "DONE") {
+    where.push("t.stage = 'DONE'");
+  } else if (stageMode === "SKIPPED") {
+    where.push("t.stage = 'SKIPPED_LOW_SIGNAL'");
+  } else if (stageMode === "PENDING") {
+    where.push("t.stage NOT IN ('DONE', 'SKIPPED_LOW_SIGNAL')");
+  }
+
+  if (category && category.toUpperCase() !== "ALL") {
+    where.push("LOWER(t.category) = LOWER(?)");
+    params.push(category);
+  }
+
+  if (signalType && signalType.toUpperCase() !== "ALL") {
+    where.push("COALESCE(t.signal_types_json, '[]') LIKE ?");
+    params.push(`%${signalType.slice(0, 32)}%`);
+  }
+
+  if (minScore > 0 && stageMode !== "PENDING") {
+    where.push("COALESCE(t.opportunity_score, 0) >= ?");
+    params.push(minScore);
+  }
+
+  if (crowding === "safe_only") {
+    where.push("COALESCE(t.clone_stampede_count, 0) < 3");
+  } else if (crowding === "warning") {
+    where.push("COALESCE(t.clone_stampede_count, 0) BETWEEN 3 AND 4");
+  } else if (crowding === "crowded") {
+    where.push("COALESCE(t.clone_stampede_count, 0) >= 5");
+  }
+
+  if (costProfile && costProfile.toUpperCase() !== "ALL") {
+    where.push("t.cost_profile = ?");
+    params.push(costProfile);
+  }
+
+  const qLike = safeLikePattern(searchQ, 42);
+  if (qLike) {
+    where.push(`(
+      LOWER(t.keyword) LIKE ?
+      OR LOWER(t.category) LIKE ?
+      OR EXISTS (
+        SELECT 1 FROM keyword_app_rankings r
+        JOIN apps a ON a.app_id = r.app_id AND a.country = r.country
+        WHERE r.keyword = t.keyword AND r.country = t.country
+          AND (
+            LOWER(COALESCE(a.name, '')) LIKE ?
+            OR LOWER(COALESCE(a.subtitle, '')) LIKE ?
+            OR LOWER(COALESCE(a.seller_name, '')) LIKE ?
+          )
+      )
+      OR EXISTS (
+        SELECT 1 FROM keyword_app_rankings r
+        JOIN pain_reviews p ON p.app_id = r.app_id AND p.country = r.country
+        WHERE r.keyword = t.keyword AND r.country = t.country
+          AND (LOWER(p.title) LIKE ? OR LOWER(p.body) LIKE ?)
+      )
+    )`);
+    params.push(qLike, qLike, qLike, qLike, qLike, qLike, qLike);
+  }
+
+  const orderMap = {
+    score_desc: "t.opportunity_score DESC, t.pain_target_count DESC, t.seed_order ASC, t.depth ASC",
+    rising_desc: "t.rising_star_count DESC, t.max_monthly_reviews DESC, t.opportunity_score DESC",
+    pain_desc: "t.pain_target_count DESC, t.opportunity_score DESC",
+    demand_desc: "t.max_monthly_reviews DESC, t.median_rating_count DESC",
+    clones_asc: "t.clone_stampede_count ASC, t.opportunity_score DESC",
+    median_ratings_asc: "t.median_rating_count ASC, t.opportunity_score DESC",
+    seed_order: "t.seed_order ASC, t.depth ASC, COALESCE(t.hint_rank, 0) ASC, t.keyword ASC",
+  };
+  const orderClause =
+    stageMode === "PENDING"
+      ? orderMap.seed_order
+      : orderMap[sortBy] || orderMap.score_desc;
+
+  const taskRes = await env.DB.prepare(
+    `SELECT keyword, country, seed_order, source_seed, category, genre_id,
+            intent_type, cost_profile, depth, hint_rank, stage,
+            ranking_source, result_count, median_rating_count, parent_median_ratings,
+            niche_gap_ratio, clone_stampede_count, is_vibe_coding_crowded,
+            rising_star_count, pain_target_count, top5_missing_locale_avg,
+            max_monthly_reviews, signal_types_json, opportunity_score,
+            score_breakdown_json, has_raw_hints, has_raw_search, updated_at
+     FROM keyword_tasks t
+     WHERE ${where.join(" AND ")}
+     ORDER BY ${orderClause}
+     LIMIT 250`
+  )
+    .bind(...params)
+    .all();
+
+  const tasks = taskRes.results || [];
+  if (tasks.length === 0) {
+    return { count: 0, items: [] };
+  }
+
+  const compRes = await env.DB.prepare(
+    `SELECT r.keyword, r.search_rank,
+            a.app_id, a.name, a.subtitle, a.seller_name, a.seller_url,
+            a.primary_genre, a.download_price,
+            COALESCE(a.icon_url_100, a.icon_url_60) AS icon_url_100,
+            a.rating, a.rating_count, a.current_version_rating,
+            a.age_days, a.days_since_update, a.version, a.minimum_os_version,
+            a.file_size_bytes, SUBSTR(a.description, 1, 260) AS description_excerpt,
+            a.best_chart_rank, a.best_chart_type, a.missing_tier1_locales_json,
+            a.has_iap_badge, a.iap_tiers_json, a.est_monthly_written_reviews,
+            a.store_url,
+            CASE WHEN a.ipad_screenshot_urls_json IS NOT NULL AND a.ipad_screenshot_urls_json != '[]' THEN 1 ELSE 0 END AS has_ipad
+     FROM keyword_app_rankings r
+     JOIN apps a ON a.app_id = r.app_id AND a.country = r.country
+     WHERE r.country = ? AND r.search_rank <= 6
+     ORDER BY r.keyword ASC, r.search_rank ASC`
+  )
+    .bind(cc)
+    .all();
+
+  const compsByKw = new Map();
+  const neededAppIds = new Set();
+  const activeKwSet = new Set(tasks.map((t) => t.keyword));
+
+  for (const row of compRes.results || []) {
+    if (!activeKwSet.has(row.keyword)) continue;
+    if (!compsByKw.has(row.keyword)) compsByKw.set(row.keyword, []);
+    compsByKw.get(row.keyword).push(row);
+    neededAppIds.add(String(row.app_id));
+  }
+
+  const quotesByApp = new Map();
+  if (neededAppIds.size > 0) {
+    const qRes = await env.DB.prepare(
+      `SELECT app_id, rating, title, body, version, days_ago
+       FROM (
+         SELECT app_id, rating, title, body, version, days_ago,
+                ROW_NUMBER() OVER (PARTITION BY app_id ORDER BY COALESCE(days_ago, 9999) ASC) AS rn
+         FROM pain_reviews
+         WHERE country = ?
+       )
+       WHERE rn <= 2`
+    )
+      .bind(cc)
+      .all();
+
+    for (const qr of qRes.results || []) {
+      const aid = String(qr.app_id);
+      if (!neededAppIds.has(aid)) continue;
+      if (!quotesByApp.has(aid)) quotesByApp.set(aid, []);
+      quotesByApp.get(aid).push(qr);
+    }
+  }
+
+  const items = tasks.map((t) => {
+    const item = { ...t };
+    item.score_breakdown = parseJsonCol(item.score_breakdown_json, {});
+    item.signal_types = parseJsonCol(item.signal_types_json, []);
+
+    const rawComps = compsByKw.get(item.keyword) || [];
+    const compCards = [];
+    const missingUnion = [];
+    const cardQuotes = [];
+    let featuredQuote = null;
+
+    for (const a of rawComps) {
+      const missingLocs = parseJsonCol(a.missing_tier1_locales_json, []);
+      for (const loc of missingLocs) {
+        if (!missingUnion.includes(loc)) missingUnion.push(loc);
+      }
+      const compEntry = {
+        rank: a.search_rank,
+        app_id: String(a.app_id),
+        name: a.name,
+        subtitle: a.subtitle,
+        seller_name: a.seller_name,
+        seller_url: a.seller_url,
+        icon_url_100: a.icon_url_100,
+        primary_genre: a.primary_genre,
+        download_price: a.download_price,
+        rating: a.rating,
+        rating_count: a.rating_count,
+        current_version_rating: a.current_version_rating,
+        age_days: a.age_days,
+        days_since_update: a.days_since_update,
+        version: a.version,
+        minimum_os_version: a.minimum_os_version,
+        file_size_bytes: a.file_size_bytes,
+        description: a.description_excerpt,
+        ipad_screenshot_count: a.has_ipad ? 1 : 0,
+        is_rising_star: isAppRisingStar(a),
+        best_chart_rank: a.best_chart_rank,
+        best_chart_type: a.best_chart_type,
+        missing_tier1_locales: missingLocs,
+        has_iap_badge: Boolean(a.has_iap_badge),
+        iap_tiers: parseJsonCol(a.iap_tiers_json, []),
+        est_monthly_written_reviews: a.est_monthly_written_reviews,
+        store_url: a.store_url,
+      };
+      compEntry.revenue_estimate = estimateAppRevenue(compEntry);
+      compCards.push(compEntry);
+
+      const appQs = quotesByApp.get(String(a.app_id)) || [];
+      for (const qr of appQs) {
+        const qd = { ...qr, app_name: a.name, app_id: String(a.app_id) };
+        cardQuotes.push(qd);
+        if (!featuredQuote) featuredQuote = qd;
+      }
+    }
+
+    item.top_competitors = compCards.slice(0, 5);
+    item.market_estimate = aggregateMarketEstimate(item.top_competitors);
+    item.featured_pain_quote = featuredQuote;
+    item.missing_locales_hint = missingUnion.slice(0, 5);
+    item.cursor_brief_preview = buildCursorContextMarkdown(
+      item,
+      item.top_competitors,
+      cardQuotes
+    );
+    return item;
+  });
+
+  let filteredItems = items;
+  if (minMrr > 0 && stageMode !== "PENDING") {
+    filteredItems = filteredItems.filter(
+      (it) => Number(it.market_estimate?.mrr_mid || 0) >= minMrr
+    );
+  }
+
+  if (sortBy === "mrr_desc") {
+    filteredItems.sort(
+      (a, b) =>
+        Number(b.market_estimate?.mrr_mid || 0) -
+          Number(a.market_estimate?.mrr_mid || 0) ||
+        Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0)
+    );
+  } else if (sortBy === "downloads_desc") {
+    filteredItems.sort(
+      (a, b) =>
+        Number(b.market_estimate?.monthly_downloads_mid || 0) -
+          Number(a.market_estimate?.monthly_downloads_mid || 0) ||
+        Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0)
+    );
+  }
+
+  return { count: filteredItems.length, items: filteredItems };
+}
+
+export async function getOpportunityDetailData(env, keyword, country = "US") {
+  await ensureD1Schema(env);
+  const cc = country.toUpperCase();
+  const kwClean = String(keyword || "").trim().toLowerCase();
+  if (!kwClean) return null;
+
+  const taskRow = await env.DB.prepare(
+    "SELECT * FROM keyword_tasks WHERE keyword = ? AND country = ?"
+  )
+    .bind(kwClean, cc)
+    .first();
+
+  if (!taskRow) return null;
+
+  const task = { ...taskRow };
+  task.score_breakdown = parseJsonCol(task.score_breakdown_json, {});
+  task.signal_types = parseJsonCol(task.signal_types_json, []);
+
+  const [hintsRes, rankedRes] = await Promise.all([
+    env.DB.prepare(
+      `SELECT rank, hint_term, priority, is_enqueued
+       FROM keyword_hints
+       WHERE keyword = ? AND country = ?
+       ORDER BY rank ASC`
+    )
+      .bind(kwClean, cc)
+      .all(),
+    env.DB.prepare(
+      `SELECT r.search_rank, a.*
+       FROM keyword_app_rankings r
+       JOIN apps a ON a.app_id = r.app_id AND a.country = r.country
+       WHERE r.keyword = ? AND r.country = ?
+       ORDER BY r.search_rank ASC`
+    )
+      .bind(kwClean, cc)
+      .all(),
+  ]);
+
+  task.search_hints = hintsRes.results || [];
+  const rankedApps = rankedRes.results || [];
+
+  const appIds = rankedApps.map((a) => String(a.app_id)).slice(0, 25);
+  const artistIds = [
+    ...new Set(
+      rankedApps
+        .map((a) => (a.artist_id !== null && a.artist_id !== undefined ? Number(a.artist_id) : null))
+        .filter((x) => x !== null && Number.isFinite(x))
+    ),
+  ].slice(0, 25);
+
+  const artistPortfolios = new Map();
+  if (artistIds.length > 0) {
+    const ph = artistIds.map(() => "?").join(",");
+    const portRes = await env.DB.prepare(
+      `SELECT app_id, artist_id, name, subtitle, icon_url_100, rating, rating_count,
+              primary_genre, store_url, download_price
+       FROM apps
+       WHERE country = ? AND artist_id IN (${ph})
+       ORDER BY rating_count DESC`
+    )
+      .bind(cc, ...artistIds)
+      .all();
+
+    for (const ar of portRes.results || []) {
+      const k = Number(ar.artist_id);
+      if (!artistPortfolios.has(k)) artistPortfolios.set(k, []);
+      artistPortfolios.get(k).push(ar);
+    }
+  }
+
+  const painByApp = new Map();
+  const allRevsByApp = new Map();
+  if (appIds.length > 0) {
+    const ph = appIds.map(() => "?").join(",");
+    const [pRes, revRes] = await Promise.all([
+      env.DB.prepare(
+        `SELECT app_id, rating, title, body, version, review_updated, days_ago
+         FROM pain_reviews
+         WHERE country = ? AND app_id IN (${ph})
+         ORDER BY COALESCE(days_ago, 9999) ASC`
+      )
+        .bind(cc, ...appIds)
+        .all(),
+      env.DB.prepare(
+        `SELECT app_id, review_id, author_name, rating, title, body, version,
+                vote_sum, vote_count, review_updated, days_ago
+         FROM app_reviews
+         WHERE country = ? AND app_id IN (${ph})
+         ORDER BY vote_sum DESC, COALESCE(days_ago, 9999) ASC`
+      )
+        .bind(cc, ...appIds)
+        .all(),
+    ]);
+
+    for (const pq of pRes.results || []) {
+      const k = String(pq.app_id);
+      if (!painByApp.has(k)) painByApp.set(k, []);
+      if (painByApp.get(k).length < 10) painByApp.get(k).push(pq);
+    }
+    for (const rv of revRes.results || []) {
+      const k = String(rv.app_id);
+      if (!allRevsByApp.has(k)) allRevsByApp.set(k, []);
+      if (allRevsByApp.get(k).length < 12) allRevsByApp.get(k).push(rv);
+    }
+  }
+
+  const allQuotes = [];
+  const competitors = rankedApps.map((a) => {
+    const aid = String(a.app_id);
+    const quotes = (painByApp.get(aid) || []).map((q) => ({
+      ...q,
+      app_name: a.name,
+      app_id: aid,
+    }));
+    allQuotes.push(...quotes);
+
+    const artId = a.artist_id !== null && a.artist_id !== undefined ? Number(a.artist_id) : null;
+    const fullPort = artId !== null ? artistPortfolios.get(artId) || [] : [];
+    const sibApps = fullPort.filter((s) => String(s.app_id) !== aid).slice(0, 12);
+    const ssUrls = parseJsonCol(a.screenshot_urls_json, []);
+    const ipadSsUrls = parseJsonCol(a.ipad_screenshot_urls_json, []);
+    const hasLookup = Boolean(a.has_raw_lookup || a.r2_lookup_key);
+    const hasChart = Boolean(a.has_raw_chart || a.r2_chart_key);
+    const hasWeb = Boolean(a.has_raw_web || a.r2_web_key);
+
+    return {
+      rank: a.search_rank,
+      app_id: aid,
+      bundle_id: a.bundle_id,
+      name: a.name,
+      censored_name: a.censored_name,
+      subtitle: a.subtitle,
+      promotional_text: a.promotional_text,
+      seller_name: a.seller_name,
+      artist_name: a.artist_name,
+      artist_id: artId,
+      artist_view_url: a.artist_view_url,
+      seller_url: a.seller_url,
+      support_url: a.support_url,
+      privacy_policy_url: a.privacy_policy_url,
+      artist_app_count_in_db: fullPort.length || 1,
+      developer_portfolio: sibApps,
+      icon_url_100: a.icon_url_100 || a.icon_url_60,
+      icon_url_512: a.icon_url_512,
+      primary_genre: a.primary_genre,
+      genres: parseJsonCol(a.genres_json, []),
+      download_price: a.download_price,
+      formatted_price: a.formatted_price,
+      currency: a.currency,
+      rating: a.rating,
+      rating_count: Number(a.rating_count || 0),
+      current_version_rating: a.current_version_rating,
+      current_version_rating_count: a.current_version_rating_count,
+      rating_histogram: parseJsonCol(a.rating_histogram_json, null),
+      release_date: a.release_date,
+      age_days: a.age_days,
+      last_updated: a.last_updated,
+      days_since_update: a.days_since_update,
+      version: a.version,
+      minimum_os_version: a.minimum_os_version,
+      file_size_bytes: a.file_size_bytes,
+      file_size_mb: formatMb(a.file_size_bytes),
+      content_advisory_rating: a.content_advisory_rating,
+      advisories: parseJsonCol(a.advisories_json, []),
+      features: parseJsonCol(a.features_json, []),
+      supported_devices_count: parseJsonCol(a.supported_devices_json, []).length,
+      is_game_center_enabled: Boolean(a.is_game_center_enabled),
+      is_vpp_licensed: Boolean(a.is_vpp_licensed),
+      is_rising_star: isAppRisingStar(a),
+      best_chart_rank: a.best_chart_rank,
+      best_chart_type: a.best_chart_type,
+      chart_summary: a.chart_summary,
+      screenshot_urls: ssUrls,
+      ipad_screenshot_urls: ipadSsUrls,
+      ipad_screenshot_count: ipadSsUrls.length,
+      video_previews: parseJsonCol(a.video_previews_json, []),
+      description: a.description,
+      release_notes: a.release_notes,
+      version_history: parseJsonCol(a.version_history_json, []),
+      privacy_types: parseJsonCol(a.privacy_types_json, []),
+      similar_apps: parseJsonCol(a.similar_apps_json, []),
+      more_by_developer: parseJsonCol(a.more_by_developer_json, []),
+      featured_reviews: parseJsonCol(a.featured_reviews_json, []),
+      capabilities: parseJsonCol(a.capabilities_json, {}),
+      languages: parseJsonCol(a.languages_json, []),
+      missing_tier1_locales: parseJsonCol(a.missing_tier1_locales_json, []),
+      has_iap_badge: Boolean(a.has_iap_badge),
+      iap_tiers: parseJsonCol(a.iap_tiers_json, []),
+      est_monthly_written_reviews: a.est_monthly_written_reviews,
+      written_reviews_last_30d: a.written_reviews_last_30d,
+      store_url: a.store_url,
+      has_raw_lookup: hasLookup,
+      has_raw_chart: hasChart,
+      has_raw_web: hasWeb,
+      raw_urls: {
+        lookup: hasLookup ? `/api/raw/app/${aid}/lookup?country=${cc}` : null,
+        chart: hasChart ? `/api/raw/app/${aid}/chart?country=${cc}` : null,
+        web: hasWeb ? `/api/raw/app/${aid}/web?country=${cc}` : null,
+      },
+      pain_quotes: quotes,
+      all_reviews: allRevsByApp.get(aid) || [],
+    };
+  });
+
+  for (const c of competitors) {
+    c.revenue_estimate = estimateAppRevenue(c);
+  }
+
+  task.competitors = competitors;
+  task.market_estimate = aggregateMarketEstimate(competitors);
+  task.all_pain_quotes = allQuotes;
+  task.cursor_context_markdown = buildCursorContextMarkdown(task, competitors, allQuotes);
+  return task;
+}
+
+export async function handleRawObject(env, kindGroup, entityId, subKind, country = "US") {
+  if (!env.RAW_BUCKET) {
+    return jsonResponse({ error: "R2 RAW_BUCKET binding not configured" }, 501);
+  }
+  const cc = country.toUpperCase();
+  let r2Key = null;
+
+  if (kindGroup === "app") {
+    const colMap = { lookup: "r2_lookup_key", chart: "r2_chart_key", web: "r2_web_key" };
+    const col = colMap[subKind];
+    if (col) {
+      const row = await env.DB.prepare(
+        `SELECT ${col} AS k FROM apps WHERE app_id = ? AND country = ?`
+      )
+        .bind(String(entityId), cc)
+        .first();
+      r2Key = row?.k || `apps/${cc}/${entityId}/${subKind}.json`;
+    } else if (subKind === "reviews") {
+      r2Key = `apps/${cc}/${entityId}/reviews.json`;
+    }
+  } else if (kindGroup === "keyword") {
+    const slug = slugifyKeyword(decodeURIComponent(entityId));
+    r2Key = `keywords/${cc}/${slug}/${subKind}.json`;
+  }
+
+  if (!r2Key) {
+    return jsonResponse({ error: `Unsupported raw kind: ${subKind}` }, 400);
+  }
+
+  const obj = await env.RAW_BUCKET.get(r2Key);
+  if (!obj) {
+    return jsonResponse({ error: `Raw object not found in R2: ${r2Key}` }, 404);
+  }
+
+  const text = await obj.text();
+  return new Response(text, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "X-R2-Key": r2Key,
+      "Cache-Control": "public, max-age=300",
+    },
+  });
+}
+
+export async function handleSyncBatch(request, env) {
+  if (!checkWriteAuth(request, env)) {
+    return jsonResponse({ error: "Unauthorized: missing or invalid RADAR_ADMIN_TOKEN" }, 401);
+  }
+  const body = await request.json();
+  const statements = [];
+  let r2Written = 0;
+
+  if (Array.isArray(body.r2_objects) && env.RAW_BUCKET) {
+    for (const item of body.r2_objects) {
+      if (item && item.key && item.payload !== undefined) {
+        const content =
+          typeof item.payload === "string" ? item.payload : JSON.stringify(item.payload);
+        await env.RAW_BUCKET.put(item.key, content, {
+          httpMetadata: { contentType: "application/json; charset=utf-8" },
+        });
+        r2Written += 1;
+      }
+    }
+  }
+
+  if (body.table && Array.isArray(body.rows) && body.rows.length > 0) {
+    const allowedTables = new Set([
+      "scan_runs",
+      "keyword_tasks",
+      "keyword_hints",
+      "apps",
+      "keyword_app_rankings",
+      "app_snapshots",
+      "app_reviews",
+      "pain_reviews",
+      "app_relations",
+    ]);
+    if (!allowedTables.has(body.table)) {
+      return jsonResponse({ error: `Disallowed table: ${body.table}` }, 400);
+    }
+    for (const row of body.rows) {
+      const cols = Object.keys(row).filter((c) => /^[a-z0-9_]+$/i.test(c));
+      if (cols.length === 0 || cols.length > 90) continue;
+      const placeholders = cols.map(() => "?").join(", ");
+      const vals = cols.map((c) => (row[c] === undefined ? null : row[c]));
+      statements.push(
+        env.DB.prepare(
+          `INSERT OR REPLACE INTO ${body.table} (${cols.join(", ")}) VALUES (${placeholders})`
+        ).bind(...vals)
+      );
+    }
+  }
+
+  if (statements.length > 0) {
+    await env.DB.batch(statements);
+  }
+
+  return jsonResponse({
+    ok: true,
+    d1_rows_upserted: statements.length,
+    r2_objects_written: r2Written,
+  });
+}
+
+export async function enrichKeywordAtEdge(env, keyword, country = "US") {
+  const cc = country.toUpperCase();
+  const kw = String(keyword || "").trim().toLowerCase();
+  const itunesHost = ["itunes", "apple", "com"].join(".");
+  const appsHost = ["apps", "apple", "com"].join(".");
+
+  const rankedRes = await env.DB.prepare(
+    `SELECT r.search_rank, a.app_id, a.artist_id
+     FROM keyword_app_rankings r
+     JOIN apps a ON a.app_id = r.app_id AND a.country = r.country
+     WHERE r.keyword = ? AND r.country = ?
+     ORDER BY r.search_rank ASC
+     LIMIT 5`
+  )
+    .bind(kw, cc)
+    .all();
+
+  const targets = rankedRes.results || [];
+  const nowIso = new Date().toISOString();
+  let enrichedCount = 0;
+
+  for (const t of targets) {
+    const aid = String(t.app_id);
+
+    try {
+      const revUrl = `https://${itunesHost}/${cc.toLowerCase()}/rss/customerreviews/page=1/id=${aid}/sortBy=mostRecent/json`;
+      const revResp = await fetch(revUrl, {
+        headers: { "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) Safari/605.1.15" },
+      });
+      if (revResp.ok) {
+        const revRawText = await revResp.text();
+        if (env.RAW_BUCKET) {
+          await env.RAW_BUCKET.put(`apps/${cc}/${aid}/reviews.json`, revRawText, {
+            httpMetadata: { contentType: "application/json; charset=utf-8" },
+          });
+        }
+        const revJson = JSON.parse(revRawText);
+        const entries = Array.isArray(revJson?.feed?.entry) ? revJson.feed.entry : [];
+        const stmts = [];
+        for (const entry of entries) {
+          if (!entry?.["im:rating"]) continue;
+          const rating = Number(entry["im:rating"]?.label || 0);
+          const revId = String(entry.id?.label || "");
+          const title = String(entry.title?.label || "").trim();
+          const body = String(entry.content?.label || "").trim();
+          const ver = String(entry["im:version"]?.label || "");
+          const updated = String(entry.updated?.label || nowIso);
+          const voteSum = Number(entry["im:voteSum"]?.label || 0);
+          const voteCnt = Number(entry["im:voteCount"]?.label || 0);
+          const authorName = String(entry.author?.name?.label || "");
+          const daysAgo = Math.max(
+            0,
+            Math.floor((Date.now() - Date.parse(updated)) / 86400000) || 0
+          );
+          if (revId) {
+            stmts.push(
+              env.DB.prepare(
+                `INSERT OR REPLACE INTO app_reviews (
+                  app_id, country, review_id, author_name, rating, title, body,
+                  version, vote_sum, vote_count, review_updated, days_ago, r2_raw_key, captured_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+              ).bind(
+                aid, cc, revId, authorName, rating, title, body, ver,
+                voteSum, voteCnt, updated, daysAgo, `apps/${cc}/${aid}/reviews.json`, nowIso
+              )
+            );
+          }
+          if (rating <= 2 && title) {
+            stmts.push(
+              env.DB.prepare(
+                `INSERT OR IGNORE INTO pain_reviews (
+                  app_id, country, rating, title, body, version, review_updated, days_ago, captured_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+              ).bind(aid, cc, rating, title, body, ver, updated, daysAgo, nowIso)
+            );
+          }
+        }
+        if (stmts.length > 0) await env.DB.batch(stmts.slice(0, 80));
+      }
+    } catch {
+      // Continue cleanly
+    }
+
+    try {
+      const storeResp = await fetch(`https://${appsHost}/${cc.toLowerCase()}/app/id${aid}`, {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) Safari/605.1.15",
+          "Accept-Language": "en-US,en;q=0.9",
+        },
+      });
+      if (storeResp.ok) {
+        const html = await storeResp.text();
+        const m = html.match(/<script[^>]*id="serialized-server-data"[^>]*>([\s\S]*?)<\/script>/i);
+        if (m && m[1]) {
+          const parsed = JSON.parse(m[1].trim());
+          const pageData = parsed?.data?.[0]?.data || parsed;
+          const canonical = String(pageData?.canonicalURL || "");
+          if (!canonical.endsWith("/today")) {
+            const r2WebKey = `apps/${cc}/${aid}/web.json`;
+            if (env.RAW_BUCKET) {
+              await env.RAW_BUCKET.put(r2WebKey, JSON.stringify(pageData), {
+                httpMetadata: { contentType: "application/json; charset=utf-8" },
+              });
+            }
+            await env.DB.prepare(
+              `UPDATE apps SET has_raw_web = 1, r2_web_key = ?, web_fetched_at = ?, updated_at = ?
+               WHERE app_id = ? AND country = ?`
+            )
+              .bind(r2WebKey, nowIso, nowIso, aid, cc)
+              .run();
+            enrichedCount += 1;
+          }
+        }
+      }
+    } catch {
+      // Continue cleanly
+    }
+  }
+
+  return { keyword: kw, enriched_apps: enrichedCount };
+}
+
+export async function patrolChartsAtEdge(env, country = "US") {
+  await ensureD1Schema(env);
+  const cc = country.toUpperCase();
+  const itunesHost = ["itunes", "apple", "com"].join(".");
+  const nowIso = new Date().toISOString();
+  const todayStr = nowIso.slice(0, 10);
+  let updatedCharts = 0;
+
+  for (const [genreId, genreName] of Object.entries(TARGET_GENRES)) {
+    for (const chartFeed of ["topgrossingapplications", "topfreeapplications"]) {
+      try {
+        const rssUrl = `https://${itunesHost}/${cc.toLowerCase()}/rss/${chartFeed}/limit=50/genre=${genreId}/json`;
+        const resp = await fetch(rssUrl);
+        if (!resp.ok) continue;
+        const data = await resp.json();
+        const entries = Array.isArray(data?.feed?.entry) ? data.feed.entry : [];
+        const stmts = [];
+        const chartLabel = `${genreName}:${chartFeed}`;
+        for (let i = 0; i < entries.length; i += 1) {
+          const entry = entries[i];
+          const aid = String(entry?.id?.attributes?.["im:id"] || "");
+          if (!aid) continue;
+          const rankNum = i + 1;
+          const r2ChartKey = `apps/${cc}/${aid}/chart.json`;
+          if (env.RAW_BUCKET && i < 10 && chartFeed === "topgrossingapplications") {
+            await env.RAW_BUCKET.put(r2ChartKey, JSON.stringify(entry), {
+              httpMetadata: { contentType: "application/json; charset=utf-8" },
+            });
+          }
+          stmts.push(
+            env.DB.prepare(
+              `UPDATE apps SET
+                 best_chart_rank = CASE WHEN best_chart_rank IS NULL THEN ? ELSE MIN(best_chart_rank, ?) END,
+                 best_chart_type = COALESCE(best_chart_type, ?),
+                 has_raw_chart = 1,
+                 r2_chart_key = COALESCE(r2_chart_key, ?),
+                 updated_at = ?
+               WHERE app_id = ? AND country = ?`
+            ).bind(rankNum, rankNum, chartLabel, r2ChartKey, nowIso, aid, cc),
+            env.DB.prepare(
+              `INSERT INTO app_snapshots (
+                 app_id, country, snapshot_date, rating_count, rating,
+                 best_search_rank, chart_rank, chart_type, captured_at
+               ) VALUES (
+                 ?, ?, ?,
+                 COALESCE((SELECT rating_count FROM apps WHERE app_id = ? AND country = ?), 0),
+                 (SELECT rating FROM apps WHERE app_id = ? AND country = ?),
+                 (SELECT MIN(search_rank) FROM keyword_app_rankings WHERE app_id = ? AND country = ?),
+                 ?, ?, ?
+               )
+               ON CONFLICT(app_id, country, snapshot_date) DO UPDATE SET
+                 chart_rank = CASE
+                   WHEN app_snapshots.chart_rank IS NULL THEN excluded.chart_rank
+                   ELSE MIN(app_snapshots.chart_rank, excluded.chart_rank)
+                 END,
+                 chart_type = COALESCE(excluded.chart_type, app_snapshots.chart_type),
+                 captured_at = excluded.captured_at`
+            ).bind(aid, cc, todayStr, aid, cc, aid, cc, aid, cc, rankNum, chartLabel, nowIso)
+          );
+        }
+        if (stmts.length > 0) {
+          await env.DB.batch(stmts);
+          updatedCharts += entries.length;
+        }
+      } catch {
+        // Continue next genre/feed
+      }
+    }
+  }
+  return { updated_chart_rows: updatedCharts, snapshot_date: todayStr };
+}
+
+export async function captureSnapshotsAtEdge(env, country = "US", maxApps = 800) {
+  await ensureD1Schema(env);
+  const cc = country.toUpperCase();
+  const itunesHost = ["itunes", "apple", "com"].join(".");
+  const nowIso = new Date().toISOString();
+  const todayStr = nowIso.slice(0, 10);
+
+  const chartRes = await patrolChartsAtEdge(env, cc);
+
+  const targetRows = (
+    await env.DB.prepare(
+      `SELECT a.app_id,
+              MIN(r.search_rank) AS best_srank,
+              a.best_chart_rank,
+              a.best_chart_type
+       FROM apps a
+       LEFT JOIN keyword_app_rankings r ON r.app_id = a.app_id AND r.country = a.country
+       WHERE a.country = ?
+       GROUP BY a.app_id
+       ORDER BY CASE WHEN MIN(r.search_rank) IS NOT NULL AND MIN(r.search_rank) <= 5 THEN 0 ELSE 1 END ASC,
+                COALESCE(a.best_chart_rank, 999) ASC,
+                COALESCE(a.rating_count, 0) DESC
+       LIMIT ?`
+    )
+      .bind(cc, Math.min(1200, Math.max(50, Number(maxApps || 800))))
+      .all()
+  ).results || [];
+
+  const metaByApp = new Map();
+  for (const row of targetRows) {
+    metaByApp.set(String(row.app_id), row);
+  }
+  const allIds = Array.from(metaByApp.keys()).filter((x) => /^\d+$/.test(x));
+
+  let snapshotsWritten = 0;
+  for (let idx = 0; idx < allIds.length; idx += 200) {
+    const chunk = allIds.slice(idx, idx + 200);
+    try {
+      const luUrl = `https://${itunesHost}/lookup?id=${chunk.join(",")}&country=${cc.toLowerCase()}`;
+      const resp = await fetch(luUrl, {
+        headers: { "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) Safari/605.1.15" },
+      });
+      if (!resp.ok) continue;
+      const payload = await resp.json();
+      const results = Array.isArray(payload?.results) ? payload.results : [];
+      const stmts = [];
+      for (const raw of results) {
+        if (raw?.wrapperType !== "software" && raw?.kind !== "software") continue;
+        const aid = String(raw.trackId || "");
+        if (!aid) continue;
+        const ratingCount = Number(raw.userRatingCount || 0);
+        const rating =
+          raw.averageUserRating !== undefined && raw.averageUserRating !== null
+            ? Number(Number(raw.averageUserRating).toFixed(2))
+            : null;
+        const currVerRating =
+          raw.averageUserRatingForCurrentVersion !== undefined &&
+          raw.averageUserRatingForCurrentVersion !== null
+            ? Number(Number(raw.averageUserRatingForCurrentVersion).toFixed(2))
+            : null;
+        const ver = raw.version ? String(raw.version) : null;
+        const meta = metaByApp.get(aid) || {};
+
+        stmts.push(
+          env.DB.prepare(
+            `UPDATE apps SET
+               rating_count = ?,
+               rating = COALESCE(?, rating),
+               current_version_rating = COALESCE(?, current_version_rating),
+               version = COALESCE(?, version),
+               updated_at = ?
+             WHERE app_id = ? AND country = ?`
+          ).bind(ratingCount, rating, currVerRating, ver, nowIso, aid, cc),
+          env.DB.prepare(
+            `INSERT INTO app_snapshots (
+               app_id, country, snapshot_date, rating_count, rating,
+               best_search_rank, chart_rank, chart_type, captured_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(app_id, country, snapshot_date) DO UPDATE SET
+               rating_count = MAX(app_snapshots.rating_count, excluded.rating_count),
+               rating = COALESCE(excluded.rating, app_snapshots.rating),
+               best_search_rank = COALESCE(excluded.best_search_rank, app_snapshots.best_search_rank),
+               chart_rank = COALESCE(app_snapshots.chart_rank, excluded.chart_rank),
+               chart_type = COALESCE(app_snapshots.chart_type, excluded.chart_type),
+               captured_at = excluded.captured_at`
+          ).bind(
+            aid,
+            cc,
+            todayStr,
+            ratingCount,
+            rating,
+            meta.best_srank ?? null,
+            meta.best_chart_rank ?? null,
+            meta.best_chart_type ?? null,
+            nowIso
+          )
+        );
+      }
+      // D1 batch cap safe chunking
+      for (let s = 0; s < stmts.length; s += 80) {
+        await env.DB.batch(stmts.slice(s, s + 80));
+      }
+      snapshotsWritten += Math.floor(stmts.length / 2);
+    } catch {
+      // Continue next chunk
+    }
+  }
+
+  return {
+    snapshot_date: todayStr,
+    snapshots_written: snapshotsWritten,
+    updated_chart_rows: chartRes.updated_chart_rows,
+  };
+}
+
+export async function getMoversAndShakersData(env, opts = {}) {
+  await ensureD1Schema(env);
+  const cc = String(opts.country || env.DEFAULT_COUNTRY || "US").toUpperCase();
+  const windowDays = [7, 14, 30].includes(Number(opts.days)) ? Number(opts.days) : 30;
+  const alertFilter = String(opts.alert_type || "ALL");
+  const category = String(opts.category || "ALL");
+  const qLike = safeLikePattern(opts.q || "", 40);
+  const limit = Math.max(10, Math.min(150, Number(opts.limit || 80)));
+
+  const cutoffMs = Date.now() - windowDays * 86400 * 1000;
+  const cutoffDate = new Date(cutoffMs).toISOString().slice(0, 10);
+
+  // 1. Telemetry summary on app_snapshots
+  const snapMetaRow = await env.DB.prepare(
+    `SELECT MIN(snapshot_date) AS earliest_date,
+            MAX(snapshot_date) AS latest_date,
+            COUNT(DISTINCT snapshot_date) AS distinct_dates,
+            COUNT(*) AS total_rows,
+            (SELECT COUNT(*) FROM (
+               SELECT app_id FROM app_snapshots
+               WHERE country = ? AND snapshot_date >= ?
+               GROUP BY app_id HAVING COUNT(*) >= 2
+             )) AS multi_point_apps
+     FROM app_snapshots
+     WHERE country = ? AND snapshot_date >= ?`
+  )
+    .bind(cc, cutoffDate, cc, cutoffDate)
+    .first();
+
+  // 2. Pull snapshot series in window
+  const snapRows = (
+    await env.DB.prepare(
+      `SELECT app_id, snapshot_date, rating_count, rating, best_search_rank, chart_rank, chart_type
+       FROM app_snapshots
+       WHERE country = ? AND snapshot_date >= ?
+       ORDER BY app_id ASC, snapshot_date ASC`
+    )
+      .bind(cc, cutoffDate)
+      .all()
+  ).results || [];
+
+  const snapsByApp = new Map();
+  for (const sr of snapRows) {
+    const aid = String(sr.app_id);
+    if (!snapsByApp.has(aid)) snapsByApp.set(aid, []);
+    snapsByApp.get(aid).push({
+      date: sr.snapshot_date,
+      rating_count: Number(sr.rating_count || 0),
+      rating: sr.rating !== null && sr.rating !== undefined ? Number(sr.rating) : null,
+      search_rank: sr.best_search_rank !== null && sr.best_search_rank !== undefined ? Number(sr.best_search_rank) : null,
+      chart_rank: sr.chart_rank !== null && sr.chart_rank !== undefined ? Number(sr.chart_rank) : null,
+      chart_type: sr.chart_type || null,
+    });
+  }
+
+  // 3. Pull candidate apps + best linked opportunity keyword
+  const where = ["a.country = ?"];
+  const bindParams = [cc];
+  if (category && category.toUpperCase() !== "ALL") {
+    where.push("LOWER(COALESCE(a.primary_genre, '')) = LOWER(?)");
+    bindParams.push(category);
+  }
+  if (qLike) {
+    where.push(
+      "(LOWER(COALESCE(a.name, '')) LIKE ? OR LOWER(COALESCE(a.subtitle, '')) LIKE ? OR LOWER(COALESCE(a.seller_name, '')) LIKE ?)"
+    );
+    bindParams.push(qLike, qLike, qLike);
+  }
+
+  const appRows = (
+    await env.DB.prepare(
+      `SELECT a.app_id, a.name, a.subtitle, a.seller_name, a.seller_url,
+              a.primary_genre, COALESCE(a.icon_url_100, a.icon_url_60) AS icon_url_100,
+              a.download_price, a.rating, a.rating_count, a.current_version_rating,
+              a.age_days, a.days_since_update, a.best_chart_rank, a.best_chart_type,
+              a.has_iap_badge, a.iap_tiers_json, a.est_monthly_written_reviews,
+              a.written_reviews_last_30d, a.store_url,
+              (SELECT r.keyword
+               FROM keyword_app_rankings r
+               JOIN keyword_tasks t ON t.keyword = r.keyword AND t.country = r.country
+               WHERE r.app_id = a.app_id AND r.country = a.country AND t.stage = 'DONE'
+               ORDER BY t.opportunity_score DESC, r.search_rank ASC
+               LIMIT 1) AS top_keyword,
+              (SELECT MIN(r2.search_rank)
+               FROM keyword_app_rankings r2
+               WHERE r2.app_id = a.app_id AND r2.country = a.country) AS current_best_srank
+       FROM apps a
+       WHERE ${where.join(" AND ")}
+         AND (
+           COALESCE(a.est_monthly_written_reviews, 0) > 0
+           OR a.best_chart_rank IS NOT NULL
+           OR (a.age_days IS NOT NULL AND a.age_days <= 150 AND COALESCE(a.rating_count, 0) >= 10)
+           OR EXISTS (
+             SELECT 1 FROM app_snapshots s
+             WHERE s.app_id = a.app_id AND s.country = a.country AND s.snapshot_date >= ?
+           )
+         )
+       LIMIT 900`
+    )
+      .bind(...bindParams, cutoffDate)
+      .all()
+  ).results || [];
+
+  const movers = [];
+  const todayIsoDate = new Date().toISOString().slice(0, 10);
+
+  for (const a of appRows) {
+    const aid = String(a.app_id);
+    const pts = snapsByApp.get(aid) ? [...snapsByApp.get(aid)] : [];
+    const curRatings = Number(a.rating_count || 0);
+    const curChart = a.best_chart_rank !== null && a.best_chart_rank !== undefined ? Number(a.best_chart_rank) : null;
+    const curSrank = a.current_best_srank !== null && a.current_best_srank !== undefined ? Number(a.current_best_srank) : null;
+
+    // If `apps` has newer live state than the last recorded snapshot date, append virtual live point
+    if (pts.length === 1 && pts[0].date !== todayIsoDate) {
+      if (
+        curRatings !== pts[0].rating_count ||
+        curChart !== pts[0].chart_rank
+      ) {
+        pts.push({
+          date: todayIsoDate,
+          rating_count: curRatings,
+          rating: a.rating !== null ? Number(a.rating) : null,
+          search_rank: curSrank,
+          chart_rank: curChart,
+          chart_type: a.best_chart_type || pts[0].chart_type,
+        });
+      }
+    }
+
+    const firstPt = pts[0] || {
+      date: todayIsoDate,
+      rating_count: curRatings,
+      chart_rank: curChart,
+      search_rank: curSrank,
+    };
+    const lastPt = pts[pts.length - 1] || firstPt;
+
+    const spanDays = Math.max(
+      1,
+      Math.round((Date.parse(lastPt.date) - Date.parse(firstPt.date)) / 86400000) || 1
+    );
+    const hasMultiSnap = pts.length >= 2 && lastPt.date !== firstPt.date;
+
+    const ratingDelta = hasMultiSnap
+      ? Math.max(0, lastPt.rating_count - firstPt.rating_count)
+      : 0;
+    const ratingGrowthPct =
+      hasMultiSnap && firstPt.rating_count > 0
+        ? Number(((ratingDelta / firstPt.rating_count) * 100).toFixed(1))
+        : 0;
+
+    // Combine exact snapshot daily rating delta with L4 30-day review velocity fallback
+    const estMonthlyReviews = Number(a.est_monthly_written_reviews || 0);
+    const estDailyRatingsFromL4 = Number(((estMonthlyReviews * 6.5) / 30).toFixed(1));
+    const dailyRatingVelocity = hasMultiSnap && ratingDelta > 0
+      ? Number((ratingDelta / spanDays).toFixed(1))
+      : estDailyRatingsFromL4;
+
+    let chartRankDelta = 0;
+    let isNewChartEntry = false;
+    const effectiveChartRank = lastPt.chart_rank ?? curChart;
+    if (hasMultiSnap) {
+      if (firstPt.chart_rank && lastPt.chart_rank) {
+        chartRankDelta = firstPt.chart_rank - lastPt.chart_rank;
+      } else if (!firstPt.chart_rank && lastPt.chart_rank && lastPt.chart_rank <= 100) {
+        isNewChartEntry = true;
+        chartRankDelta = 101 - lastPt.chart_rank;
+      }
+    }
+
+    let searchRankDelta = 0;
+    if (hasMultiSnap && firstPt.search_rank && lastPt.search_rank) {
+      searchRankDelta = firstPt.search_rank - lastPt.search_rank;
+    }
+
+    const ageDays = a.age_days !== null && a.age_days !== undefined ? Number(a.age_days) : null;
+    const isNewRocket =
+      ageDays !== null &&
+      ageDays <= 120 &&
+      (curRatings >= 15 || dailyRatingVelocity >= 0.5 || Boolean(effectiveChartRank));
+
+    const alerts = [];
+    if (ratingDelta >= 5 || dailyRatingVelocity >= 2.5 || estMonthlyReviews >= 12) {
+      alerts.push("rating_surge");
+    }
+    if (chartRankDelta >= 3 || isNewChartEntry || (effectiveChartRank && effectiveChartRank <= 35)) {
+      alerts.push("chart_jump");
+    }
+    if (isNewRocket) {
+      alerts.push("new_rocket");
+    }
+    if (searchRankDelta >= 2) {
+      alerts.push("aso_jump");
+    }
+
+    if (alerts.length === 0) continue;
+    if (alertFilter !== "ALL" && !alerts.includes(alertFilter)) continue;
+
+    // Composite Anomaly Surge Score (0 - 100)
+    let surgeScore = 0;
+    surgeScore += Math.min(42, ratingDelta * 1.1 + dailyRatingVelocity * 3.8);
+    surgeScore += Math.min(28, chartRankDelta > 0 ? 10 + chartRankDelta * 0.9 : effectiveChartRank ? Math.max(4, (100 - effectiveChartRank) * 0.22) : 0);
+    surgeScore += isNewRocket ? 22 : 0;
+    surgeScore += Math.min(12, searchRankDelta > 0 ? searchRankDelta * 2.5 : 0);
+    surgeScore = Number(Math.min(99.5, Math.max(12, surgeScore)).toFixed(1));
+
+    const parsedApp = {
+      app_id: aid,
+      name: a.name,
+      subtitle: a.subtitle,
+      seller_name: a.seller_name,
+      seller_url: a.seller_url,
+      primary_genre: a.primary_genre,
+      icon_url_100: a.icon_url_100,
+      download_price: a.download_price,
+      rating: a.rating,
+      rating_count: curRatings,
+      current_version_rating: a.current_version_rating,
+      age_days: ageDays,
+      days_since_update: a.days_since_update,
+      best_chart_rank: effectiveChartRank,
+      best_chart_type: a.best_chart_type || lastPt.chart_type,
+      has_iap_badge: Boolean(a.has_iap_badge),
+      iap_tiers: parseJsonCol(a.iap_tiers_json, []),
+      est_monthly_written_reviews: estMonthlyReviews,
+      store_url: a.store_url,
+      top_keyword: a.top_keyword || null,
+      best_search_rank: lastPt.search_rank ?? curSrank,
+    };
+    const revEst = estimateAppRevenue(parsedApp);
+
+    movers.push({
+      ...parsedApp,
+      revenue_estimate: revEst,
+      surge_score: surgeScore,
+      alerts,
+      has_multi_snapshot: hasMultiSnap,
+      span_days: hasMultiSnap ? spanDays : 0,
+      rating_delta: ratingDelta,
+      rating_growth_pct: ratingGrowthPct,
+      daily_rating_velocity: dailyRatingVelocity,
+      chart_rank_delta: chartRankDelta,
+      is_new_chart_entry: isNewChartEntry,
+      search_rank_delta: searchRankDelta,
+      sparkline:
+        pts.length > 0
+          ? pts
+          : [{ date: todayIsoDate, rating_count: curRatings, chart_rank: curChart, search_rank: curSrank }],
+    });
+  }
+
+  movers.sort(
+    (a, b) =>
+      b.surge_score - a.surge_score ||
+      b.rating_delta - a.rating_delta ||
+      b.daily_rating_velocity - a.daily_rating_velocity
+  );
+
+  return {
+    window_days: windowDays,
+    cutoff_date: cutoffDate,
+    telemetry: {
+      earliest_date: snapMetaRow?.earliest_date || null,
+      latest_date: snapMetaRow?.latest_date || null,
+      distinct_dates: Number(snapMetaRow?.distinct_dates || 0),
+      total_snapshot_rows: Number(snapMetaRow?.total_rows || 0),
+      multi_point_apps: Number(snapMetaRow?.multi_point_apps || 0),
+    },
+    count: Math.min(limit, movers.length),
+    items: movers.slice(0, limit),
+  };
+}
+
+export async function getDeveloperEmpiresData(env, opts = {}) {
+  await ensureD1Schema(env);
+  const cc = String(opts.country || env.DEFAULT_COUNTRY || "US").toUpperCase();
+  const minApps = Math.max(2, Number(opts.min_apps || 2));
+  const limit = Math.max(5, Math.min(120, Number(opts.limit || 50)));
+  const qLike = safeLikePattern(opts.q || "", 40);
+
+  const artistSql = qLike
+    ? `SELECT artist_id,
+              MAX(COALESCE(seller_name, artist_name)) AS studio_name,
+              MAX(seller_url) AS seller_url,
+              MAX(artist_view_url) AS artist_view_url,
+              COUNT(*) AS app_count,
+              SUM(COALESCE(rating_count, 0)) AS total_ratings,
+              AVG(CASE WHEN rating IS NOT NULL AND rating > 0 THEN rating END) AS avg_rating
+       FROM apps
+       WHERE country = ? AND artist_id IS NOT NULL
+         AND (
+           LOWER(COALESCE(seller_name, '')) LIKE ?
+           OR LOWER(COALESCE(name, '')) LIKE ?
+           OR LOWER(COALESCE(primary_genre, '')) LIKE ?
+         )
+       GROUP BY artist_id
+       HAVING COUNT(*) >= ?
+       ORDER BY total_ratings DESC, app_count DESC
+       LIMIT ?`
+    : `SELECT artist_id,
+              MAX(COALESCE(seller_name, artist_name)) AS studio_name,
+              MAX(seller_url) AS seller_url,
+              MAX(artist_view_url) AS artist_view_url,
+              COUNT(*) AS app_count,
+              SUM(COALESCE(rating_count, 0)) AS total_ratings,
+              AVG(CASE WHEN rating IS NOT NULL AND rating > 0 THEN rating END) AS avg_rating
+       FROM apps
+       WHERE country = ? AND artist_id IS NOT NULL
+       GROUP BY artist_id
+       HAVING COUNT(*) >= ?
+       ORDER BY app_count DESC, total_ratings DESC
+       LIMIT ?`;
+
+  const bindArgs = qLike
+    ? [cc, qLike, qLike, qLike, minApps, limit]
+    : [cc, minApps, limit];
+
+  const studioRows = (await env.DB.prepare(artistSql).bind(...bindArgs).all()).results || [];
+  if (studioRows.length === 0) {
+    return { count: 0, empires: [] };
+  }
+
+  const artistIds = studioRows.map((r) => Number(r.artist_id)).filter(Number.isFinite);
+  const ph = artistIds.map(() => "?").join(",");
+  const appRows = (
+    await env.DB.prepare(
+      `SELECT app_id, artist_id, name, subtitle, primary_genre,
+              COALESCE(icon_url_100, icon_url_60) AS icon_url_100,
+              download_price, rating, rating_count, age_days, days_since_update,
+              best_chart_rank, best_chart_type, has_iap_badge, iap_tiers_json,
+              est_monthly_written_reviews, store_url, seller_url
+       FROM apps
+       WHERE country = ? AND artist_id IN (${ph})
+       ORDER BY rating_count DESC`
+    )
+      .bind(cc, ...artistIds)
+      .all()
+  ).results || [];
+
+  const appsByArtist = new Map();
+  for (const ar of appRows) {
+    const k = Number(ar.artist_id);
+    if (!appsByArtist.has(k)) appsByArtist.set(k, []);
+    const parsedApp = {
+      ...ar,
+      app_id: String(ar.app_id),
+      has_iap_badge: Boolean(ar.has_iap_badge),
+      iap_tiers: parseJsonCol(ar.iap_tiers_json, []),
+      is_rising_star: isAppRisingStar(ar),
+    };
+    parsedApp.revenue_estimate = estimateAppRevenue(parsedApp);
+    appsByArtist.get(k).push(parsedApp);
+  }
+
+  const empires = studioRows.map((sr) => {
+    const k = Number(sr.artist_id);
+    const portfolio = appsByArtist.get(k) || [];
+    let mrrLow = 0;
+    let mrrMid = 0;
+    let mrrHigh = 0;
+    let dlMid = 0;
+    let vulnerableCount = 0;
+    let chartedCount = 0;
+    const genreSet = new Set();
+
+    for (const app of portfolio) {
+      const est = app.revenue_estimate;
+      mrrLow += est.mrr_low;
+      mrrMid += est.mrr_mid;
+      mrrHigh += est.mrr_high;
+      dlMid += est.monthly_downloads_mid;
+      if (app.primary_genre) genreSet.add(app.primary_genre);
+      if (app.best_chart_rank) chartedCount += 1;
+      if (
+        (app.rating !== null && Number(app.rating) > 0 && Number(app.rating) < 4.1) ||
+        (app.days_since_update !== null && Number(app.days_since_update) >= 270)
+      ) {
+        vulnerableCount += 1;
+      }
+    }
+
+    return {
+      artist_id: k,
+      studio_name: sr.studio_name || `Publisher #${k}`,
+      seller_url: sr.seller_url,
+      artist_view_url: sr.artist_view_url,
+      app_count: Number(sr.app_count || portfolio.length),
+      total_ratings: Number(sr.total_ratings || 0),
+      avg_rating: sr.avg_rating ? Number(Number(sr.avg_rating).toFixed(2)) : null,
+      genres: Array.from(genreSet),
+      vulnerable_app_count: vulnerableCount,
+      charted_app_count: chartedCount,
+      studio_mrr_low: mrrLow,
+      studio_mrr_mid: mrrMid,
+      studio_mrr_high: mrrHigh,
+      studio_arr_mid: mrrMid * 12,
+      studio_monthly_downloads_mid: dlMid,
+      apps: portfolio.slice(0, 12),
+    };
+  });
+
+  empires.sort(
+    (a, b) =>
+      b.studio_mrr_mid - a.studio_mrr_mid ||
+      b.app_count - a.app_count ||
+      b.total_ratings - a.total_ratings
+  );
+
+  return { count: empires.length, empires };
+}
+
+function normalizeIsoDateOnly(rawDate) {
+  if (!rawDate) return null;
+  const s = String(rawDate).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const ms = Date.parse(s);
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+function extractVersionHistoryFromSsrTree(root) {
+  const found = [];
+  const seen = new Set();
+  function walk(node) {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const el of node) walk(el);
+      return;
+    }
+    const verRaw =
+      node.versionDisplay ||
+      node.versionString ||
+      (node.releaseNotes && node.releaseDate ? node.version : null);
+    const dateRaw = node.releaseDate || node.releaseTimestamp;
+    if (typeof verRaw === "string" && verRaw.trim() && dateRaw) {
+      const cleanV = verRaw.trim().replace(/^v/i, "");
+      const isoD = normalizeIsoDateOnly(dateRaw);
+      const dedupKey = `${cleanV}@${isoD || ""}`;
+      if (isoD && !seen.has(dedupKey)) {
+        seen.add(dedupKey);
+        found.push({
+          version: cleanV,
+          release_date: String(dateRaw),
+          release_notes:
+            typeof node.releaseNotes === "string"
+              ? node.releaseNotes.trim()
+              : typeof node.text === "string"
+                ? node.text.trim()
+                : "",
+        });
+      }
+    }
+    for (const val of Object.values(node)) {
+      if (val && typeof val === "object") walk(val);
+    }
+  }
+  walk(root);
+  return found.slice(0, 30);
+}
+
+export async function refreshSingleAppSnapshotAtEdge(env, appId, country = "US") {
+  await ensureD1Schema(env);
+  const cc = String(country || env.DEFAULT_COUNTRY || "US").toUpperCase();
+  const aid = String(appId || "").trim();
+  if (!/^\d+$/.test(aid)) {
+    throw new Error(`Invalid app_id: ${appId}`);
+  }
+  const itunesHost = ["itunes", "apple", "com"].join(".");
+  const appsHost = ["apps", "apple", "com"].join(".");
+  const nowIso = new Date().toISOString();
+  const todayStr = nowIso.slice(0, 10);
+
+  const existing = await env.DB.prepare(
+    `SELECT a.best_chart_rank, a.best_chart_type,
+            (SELECT MIN(r.search_rank) FROM keyword_app_rankings r WHERE r.app_id = a.app_id AND r.country = a.country) AS best_srank
+     FROM apps a
+     WHERE a.app_id = ? AND a.country = ?`
+  )
+    .bind(aid, cc)
+    .first();
+
+  let latestRatingCount = null;
+  let latestRating = null;
+  let currVerRating = null;
+  let latestVersion = null;
+  let lastUpdated = null;
+  let releaseNotes = null;
+
+  try {
+    const luResp = await fetch(
+      `https://${itunesHost}/lookup?id=${aid}&country=${cc.toLowerCase()}`,
+      {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) Safari/605.1.15",
+        },
+      }
+    );
+    if (luResp.ok) {
+      const luJson = await luResp.json();
+      const raw = (luJson?.results || []).find(
+        (x) => x?.wrapperType === "software" || x?.kind === "software"
+      );
+      if (raw) {
+        latestRatingCount = Number(raw.userRatingCount || 0);
+        latestRating =
+          raw.averageUserRating !== undefined && raw.averageUserRating !== null
+            ? Number(Number(raw.averageUserRating).toFixed(2))
+            : null;
+        currVerRating =
+          raw.averageUserRatingForCurrentVersion !== undefined &&
+          raw.averageUserRatingForCurrentVersion !== null
+            ? Number(Number(raw.averageUserRatingForCurrentVersion).toFixed(2))
+            : null;
+        latestVersion = raw.version ? String(raw.version) : null;
+        lastUpdated = raw.currentVersionReleaseDate
+          ? String(raw.currentVersionReleaseDate)
+          : null;
+        releaseNotes = raw.releaseNotes ? String(raw.releaseNotes) : null;
+      }
+    }
+  } catch {
+    // Continue to SSR fetch
+  }
+
+  let versionHistory = [];
+  try {
+    const storeResp = await fetch(
+      `https://${appsHost}/${cc.toLowerCase()}/app/id${aid}`,
+      {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) Safari/605.1.15",
+          "Accept-Language": "en-US,en;q=0.9",
+        },
+      }
+    );
+    if (storeResp.ok) {
+      const html = await storeResp.text();
+      const m = html.match(
+        /<script[^>]*id="serialized-server-data"[^>]*>([\s\S]*?)<\/script>/i
+      );
+      if (m && m[1]) {
+        const ssrParsed = JSON.parse(m[1].trim());
+        versionHistory = extractVersionHistoryFromSsrTree(ssrParsed);
+        if (env.RAW_BUCKET) {
+          await env.RAW_BUCKET.put(
+            `apps/${cc}/${aid}/web.json`,
+            JSON.stringify(ssrParsed),
+            { httpMetadata: { contentType: "application/json; charset=utf-8" } }
+          );
+        }
+      }
+    }
+  } catch {
+    // Continue cleanly
+  }
+
+  const stmts = [];
+  if (latestRatingCount !== null) {
+    const daysSinceUpdate = lastUpdated
+      ? Math.max(
+          0,
+          Math.floor((Date.now() - Date.parse(lastUpdated)) / 86400000) || 0
+        )
+      : null;
+    stmts.push(
+      env.DB.prepare(
+        `UPDATE apps SET
+           rating_count = ?,
+           rating = COALESCE(?, rating),
+           current_version_rating = COALESCE(?, current_version_rating),
+           version = COALESCE(?, version),
+           last_updated = COALESCE(?, last_updated),
+           days_since_update = COALESCE(?, days_since_update),
+           release_notes = COALESCE(?, release_notes),
+           version_history_json = CASE WHEN ? IS NOT NULL THEN ? ELSE version_history_json END,
+           has_raw_web = CASE WHEN ? IS NOT NULL THEN 1 ELSE has_raw_web END,
+           updated_at = ?
+         WHERE app_id = ? AND country = ?`
+      ).bind(
+        latestRatingCount,
+        latestRating,
+        currVerRating,
+        latestVersion,
+        lastUpdated,
+        daysSinceUpdate,
+        releaseNotes,
+        versionHistory.length > 0 ? "1" : null,
+        versionHistory.length > 0 ? JSON.stringify(versionHistory) : null,
+        versionHistory.length > 0 ? "1" : null,
+        nowIso,
+        aid,
+        cc
+      ),
+      env.DB.prepare(
+        `INSERT INTO app_snapshots (
+           app_id, country, snapshot_date, rating_count, rating,
+           best_search_rank, chart_rank, chart_type, captured_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(app_id, country, snapshot_date) DO UPDATE SET
+           rating_count = MAX(app_snapshots.rating_count, excluded.rating_count),
+           rating = COALESCE(excluded.rating, app_snapshots.rating),
+           best_search_rank = COALESCE(excluded.best_search_rank, app_snapshots.best_search_rank),
+           chart_rank = COALESCE(app_snapshots.chart_rank, excluded.chart_rank),
+           chart_type = COALESCE(app_snapshots.chart_type, excluded.chart_type),
+           captured_at = excluded.captured_at`
+      ).bind(
+        aid,
+        cc,
+        todayStr,
+        latestRatingCount,
+        latestRating,
+        existing?.best_srank ?? null,
+        existing?.best_chart_rank ?? null,
+        existing?.best_chart_type ?? null,
+        nowIso
+      )
+    );
+  } else if (versionHistory.length > 0) {
+    stmts.push(
+      env.DB.prepare(
+        `UPDATE apps SET version_history_json = ?, has_raw_web = 1, updated_at = ?
+         WHERE app_id = ? AND country = ?`
+      ).bind(JSON.stringify(versionHistory), nowIso, aid, cc)
+    );
+  }
+
+  if (stmts.length > 0) {
+    await env.DB.batch(stmts);
+  }
+
+  return {
+    app_id: aid,
+    snapshot_date: todayStr,
+    rating_count: latestRatingCount,
+    version_count: versionHistory.length,
+  };
+}
+
+export async function getAppTrajectoryDetail(env, appId, opts = {}) {
+  await ensureD1Schema(env);
+  const cc = String(opts.country || env.DEFAULT_COUNTRY || "US").toUpperCase();
+  const aid = String(appId || "").trim();
+  if (!aid) return null;
+
+  const windowDays = [7, 14, 30, 60, 90].includes(Number(opts.days))
+    ? Number(opts.days)
+    : 30;
+  const nowMs = Date.now();
+  const todayStr = new Date(nowMs).toISOString().slice(0, 10);
+  const cutoffDate = new Date(nowMs - windowDays * 86400 * 1000)
+    .toISOString()
+    .slice(0, 10);
+
+  const [appRow, snapRes, revRes, kwRes] = await Promise.all([
+    env.DB.prepare("SELECT * FROM apps WHERE app_id = ? AND country = ?")
+      .bind(aid, cc)
+      .first(),
+    env.DB.prepare(
+      `SELECT snapshot_date, rating_count, rating, best_search_rank, chart_rank, chart_type, captured_at
+       FROM app_snapshots
+       WHERE app_id = ? AND country = ? AND snapshot_date >= ?
+       ORDER BY snapshot_date ASC`
+    )
+      .bind(aid, cc, cutoffDate)
+      .all(),
+    env.DB.prepare(
+      `SELECT version, rating, title, body, review_updated
+       FROM (
+         SELECT version, rating, title, body, review_updated FROM app_reviews WHERE app_id = ? AND country = ?
+         UNION ALL
+         SELECT version, rating, title, body, review_updated FROM pain_reviews WHERE app_id = ? AND country = ?
+       )
+       ORDER BY review_updated DESC
+       LIMIT 240`
+    )
+      .bind(aid, cc, aid, cc)
+      .all(),
+    env.DB.prepare(
+      `SELECT r.keyword, r.search_rank, t.category, t.opportunity_score, t.stage
+       FROM keyword_app_rankings r
+       LEFT JOIN keyword_tasks t ON t.keyword = r.keyword AND t.country = r.country
+       WHERE r.app_id = ? AND r.country = ?
+       ORDER BY COALESCE(t.opportunity_score, 0) DESC, r.search_rank ASC
+       LIMIT 12`
+    )
+      .bind(aid, cc)
+      .all(),
+  ]);
+
+  if (!appRow) return null;
+
+  const rankedKeywords = (kwRes.results || []).map((k) => ({
+    keyword: k.keyword,
+    search_rank: Number(k.search_rank || 0),
+    category: k.category || appRow.primary_genre || "",
+    opportunity_score:
+      k.opportunity_score !== null && k.opportunity_score !== undefined
+        ? Number(Number(k.opportunity_score).toFixed(1))
+        : null,
+    stage: k.stage || "PENDING",
+  }));
+
+  const currentBestSrank =
+    rankedKeywords.length > 0
+      ? Math.min(
+          ...rankedKeywords.map((k) => k.search_rank).filter((n) => n > 0)
+        )
+      : null;
+
+  const rawSnaps = (snapRes.results || []).map((s) => ({
+    date: s.snapshot_date,
+    rating_count: Number(s.rating_count || 0),
+    rating:
+      s.rating !== null && s.rating !== undefined ? Number(s.rating) : null,
+    search_rank:
+      s.best_search_rank !== null && s.best_search_rank !== undefined
+        ? Number(s.best_search_rank)
+        : null,
+    chart_rank:
+      s.chart_rank !== null && s.chart_rank !== undefined
+        ? Number(s.chart_rank)
+        : null,
+    chart_type: s.chart_type || null,
+    captured_at: s.captured_at || null,
+    is_live_head: false,
+  }));
+
+  const curRatings = Number(appRow.rating_count || 0);
+  const curChart =
+    appRow.best_chart_rank !== null && appRow.best_chart_rank !== undefined
+      ? Number(appRow.best_chart_rank)
+      : null;
+
+  if (rawSnaps.length === 0) {
+    rawSnaps.push({
+      date: normalizeIsoDateOnly(appRow.updated_at) || todayStr,
+      rating_count: curRatings,
+      rating: appRow.rating !== null ? Number(appRow.rating) : null,
+      search_rank: Number.isFinite(currentBestSrank) ? currentBestSrank : null,
+      chart_rank: curChart,
+      chart_type: appRow.best_chart_type || null,
+      captured_at: appRow.updated_at || null,
+      is_live_head: true,
+    });
+  } else {
+    const last = rawSnaps[rawSnaps.length - 1];
+    if (
+      last.date < todayStr &&
+      (curRatings !== last.rating_count || curChart !== last.chart_rank)
+    ) {
+      rawSnaps.push({
+        date: todayStr,
+        rating_count: curRatings,
+        rating: appRow.rating !== null ? Number(appRow.rating) : last.rating,
+        search_rank: Number.isFinite(currentBestSrank)
+          ? currentBestSrank
+          : last.search_rank,
+        chart_rank: curChart ?? last.chart_rank,
+        chart_type: appRow.best_chart_type || last.chart_type,
+        captured_at: appRow.updated_at || null,
+        is_live_head: true,
+      });
+    }
+  }
+
+  const snapshots = rawSnaps.map((pt, idx) => {
+    const prev = idx > 0 ? rawSnaps[idx - 1] : null;
+    const ratingStepDelta = prev ? pt.rating_count - prev.rating_count : 0;
+    let chartStepDelta = 0;
+    if (prev && prev.chart_rank && pt.chart_rank) {
+      chartStepDelta = prev.chart_rank - pt.chart_rank;
+    }
+    return {
+      ...pt,
+      rating_step_delta: ratingStepDelta,
+      chart_step_delta: chartStepDelta,
+    };
+  });
+
+  const dailyRevMap = new Map();
+  const observedVerMap = new Map();
+  const seenRevFingerprints = new Set();
+
+  for (const rv of revRes.results || []) {
+    const dStr = normalizeIsoDateOnly(rv.review_updated);
+    const titleStr = String(rv.title || "").trim();
+    const fp = `${dStr || ""}|${rv.rating}|${titleStr}`;
+    if (seenRevFingerprints.has(fp)) continue;
+    seenRevFingerprints.add(fp);
+
+    if (dStr && dStr >= cutoffDate) {
+      if (!dailyRevMap.has(dStr)) {
+        dailyRevMap.set(dStr, {
+          date: dStr,
+          total_reviews: 0,
+          low_star_reviews: 0,
+          positive_reviews: 0,
+        });
+      }
+      const bucket = dailyRevMap.get(dStr);
+      bucket.total_reviews += 1;
+      if (Number(rv.rating) <= 2) bucket.low_star_reviews += 1;
+      if (Number(rv.rating) >= 4) bucket.positive_reviews += 1;
+    }
+
+    const verStr = String(rv.version || "").trim().replace(/^v/i, "");
+    if (verStr && dStr) {
+      const prevObs = observedVerMap.get(verStr);
+      if (!prevObs || dStr < prevObs.earliest_date) {
+        observedVerMap.set(verStr, {
+          version: verStr,
+          earliest_date: dStr,
+          sample_title: titleStr,
+        });
+      }
+    }
+  }
+
+  const reviewDaily = Array.from(dailyRevMap.values()).sort((a, b) =>
+    a.date.localeCompare(b.date)
+  );
+
+  const versionMap = new Map();
+  const storedVh = parseJsonCol(appRow.version_history_json, []);
+  for (const v of storedVh) {
+    if (!v || typeof v !== "object") continue;
+    const verClean = String(v.version || v.versionDisplay || "")
+      .trim()
+      .replace(/^v/i, "");
+    const dStr = normalizeIsoDateOnly(v.release_date || v.releaseDate);
+    if (!verClean || !dStr) continue;
+    versionMap.set(verClean, {
+      version: verClean,
+      date: dStr,
+      release_timestamp: v.release_date || v.releaseDate || dStr,
+      release_notes: String(v.release_notes || v.releaseNotes || "").trim(),
+      source: "app_store_history",
+    });
+  }
+
+  const curVerClean = String(appRow.version || "").trim().replace(/^v/i, "");
+  const curUpdDate = normalizeIsoDateOnly(appRow.last_updated);
+  if (curVerClean && curUpdDate && !versionMap.has(curVerClean)) {
+    versionMap.set(curVerClean, {
+      version: curVerClean,
+      date: curUpdDate,
+      release_timestamp: appRow.last_updated,
+      release_notes: String(appRow.release_notes || "").trim(),
+      source: "current_release",
+    });
+  } else if (
+    curVerClean &&
+    versionMap.has(curVerClean) &&
+    appRow.release_notes
+  ) {
+    const existingV = versionMap.get(curVerClean);
+    if (!existingV.release_notes) {
+      existingV.release_notes = String(appRow.release_notes).trim();
+    }
+  }
+
+  for (const [verClean, obs] of observedVerMap.entries()) {
+    if (!versionMap.has(verClean)) {
+      versionMap.set(verClean, {
+        version: verClean,
+        date: obs.earliest_date,
+        release_timestamp: obs.earliest_date,
+        release_notes: obs.sample_title
+          ? `由历史评论版本标签识别（首条评论：“${obs.sample_title}”）`
+          : "由历史评论版本号自动识别节点",
+        source: "review_observed",
+      });
+    }
+  }
+
+  const initRelDate = normalizeIsoDateOnly(appRow.release_date);
+  if (initRelDate && initRelDate >= cutoffDate) {
+    const alreadyOnLaunchDate = Array.from(versionMap.values()).some(
+      (v) => v.date === initRelDate
+    );
+    if (!alreadyOnLaunchDate) {
+      versionMap.set("initial_launch", {
+        version: "1.0 首发",
+        date: initRelDate,
+        release_timestamp: appRow.release_date,
+        release_notes: "App Store 首次上架发布节点",
+        source: "initial_launch",
+      });
+    }
+  }
+
+  const allVersionsSorted = Array.from(versionMap.values()).sort((a, b) =>
+    a.date.localeCompare(b.date)
+  );
+
+  const versionEvents = allVersionsSorted.map((ev, idx) => {
+    const prev = idx > 0 ? allVersionsSorted[idx - 1] : null;
+    const daysSincePrev = prev
+      ? Math.max(
+          0,
+          Math.round((Date.parse(ev.date) - Date.parse(prev.date)) / 86400000) ||
+            0
+        )
+      : null;
+    return {
+      ...ev,
+      in_window: ev.date >= cutoffDate,
+      days_since_prev: daysSincePrev,
+    };
+  });
+
+  const firstSnap = snapshots[0];
+  const lastSnap = snapshots[snapshots.length - 1];
+  const hasMultiSnap = snapshots.length >= 2 && firstSnap.date !== lastSnap.date;
+  const spanDays = hasMultiSnap
+    ? Math.max(
+        1,
+        Math.round(
+          (Date.parse(lastSnap.date) - Date.parse(firstSnap.date)) / 86400000
+        ) || 1
+      )
+    : 0;
+  const ratingDelta = hasMultiSnap
+    ? Math.max(0, lastSnap.rating_count - firstSnap.rating_count)
+    : 0;
+  const ratingGrowthPct =
+    hasMultiSnap && firstSnap.rating_count > 0
+      ? Number(((ratingDelta / firstSnap.rating_count) * 100).toFixed(1))
+      : 0;
+
+  const estMonthlyReviews = Number(appRow.est_monthly_written_reviews || 0);
+  const dailyVelocity =
+    hasMultiSnap && ratingDelta > 0
+      ? Number((ratingDelta / spanDays).toFixed(1))
+      : Number(((estMonthlyReviews * 6.5) / 30).toFixed(1));
+
+  const chartRanksInWin = snapshots
+    .map((s) => s.chart_rank)
+    .filter((r) => r !== null && r > 0);
+  const peakChartRank =
+    chartRanksInWin.length > 0 ? Math.min(...chartRanksInWin) : curChart;
+  const chartRankDelta =
+    hasMultiSnap && firstSnap.chart_rank && lastSnap.chart_rank
+      ? firstSnap.chart_rank - lastSnap.chart_rank
+      : 0;
+
+  const releasesInWindow = versionEvents.filter((v) => v.in_window).length;
+
+  const parsedApp = {
+    app_id: aid,
+    name: appRow.name,
+    subtitle: appRow.subtitle,
+    seller_name: appRow.seller_name,
+    seller_url: appRow.seller_url,
+    primary_genre: appRow.primary_genre,
+    icon_url_100: appRow.icon_url_100 || appRow.icon_url_60,
+    icon_url_512: appRow.icon_url_512,
+    store_url: appRow.store_url,
+    download_price: appRow.download_price,
+    formatted_price: appRow.formatted_price,
+    rating: appRow.rating !== null ? Number(appRow.rating) : null,
+    rating_count: curRatings,
+    current_version_rating:
+      appRow.current_version_rating !== null
+        ? Number(appRow.current_version_rating)
+        : null,
+    version: appRow.version,
+    last_updated: appRow.last_updated,
+    days_since_update: appRow.days_since_update,
+    release_date: appRow.release_date,
+    age_days: appRow.age_days,
+    best_chart_rank: curChart,
+    best_chart_type: appRow.best_chart_type,
+    has_iap_badge: Boolean(appRow.has_iap_badge),
+    iap_tiers: parseJsonCol(appRow.iap_tiers_json, []),
+    rating_histogram: parseJsonCol(appRow.rating_histogram_json, null),
+    est_monthly_written_reviews: estMonthlyReviews,
+    has_l5_version_history: storedVh.length > 0,
+  };
+  parsedApp.revenue_estimate = estimateAppRevenue(parsedApp);
+
+  return {
+    window_days: windowDays,
+    window_start: cutoffDate,
+    window_end: todayStr,
+    app: parsedApp,
+    summary: {
+      snapshot_count: snapshots.length,
+      has_multi_snapshot: hasMultiSnap,
+      span_days: spanDays,
+      rating_delta: ratingDelta,
+      rating_growth_pct: ratingGrowthPct,
+      daily_rating_velocity: dailyVelocity,
+      peak_chart_rank: peakChartRank,
+      chart_rank_delta: chartRankDelta,
+      releases_in_window: releasesInWindow,
+      total_known_versions: versionEvents.length,
+    },
+    snapshots,
+    version_events: versionEvents.slice().reverse(),
+    review_daily: reviewDaily,
+    ranked_keywords: rankedKeywords,
+  };
+}
+
+export async function getTrackCompetitorArenaData(env, keyword, opts = {}) {
+  await ensureD1Schema(env);
+  const cc = String(opts.country || env.DEFAULT_COUNTRY || "US").toUpperCase();
+  const kwClean = String(keyword || "").trim().toLowerCase();
+  if (!kwClean) return null;
+
+  const windowDays = [7, 14, 30, 60, 90].includes(Number(opts.days))
+    ? Number(opts.days)
+    : 30;
+  const nowMs = Date.now();
+  const todayStr = new Date(nowMs).toISOString().slice(0, 10);
+  const cutoffDate = new Date(nowMs - windowDays * 86400 * 1000)
+    .toISOString()
+    .slice(0, 10);
+
+  const [taskRow, rankedRes] = await Promise.all([
+    env.DB.prepare(
+      "SELECT keyword, category, opportunity_score, median_rating_count, clone_stampede_count, rising_star_count, pain_target_count FROM keyword_tasks WHERE keyword = ? AND country = ?"
+    )
+      .bind(kwClean, cc)
+      .first(),
+    env.DB.prepare(
+      `SELECT r.search_rank, a.*
+       FROM keyword_app_rankings r
+       JOIN apps a ON a.app_id = r.app_id AND a.country = r.country
+       WHERE r.keyword = ? AND r.country = ?
+       ORDER BY r.search_rank ASC
+       LIMIT 5`
+    )
+      .bind(kwClean, cc)
+      .all(),
+  ]);
+
+  if (!taskRow) return null;
+  const topApps = rankedRes.results || [];
+  if (topApps.length === 0) {
+    return {
+      keyword: kwClean,
+      category: taskRow.category,
+      window_days: windowDays,
+      window_start: cutoffDate,
+      window_end: todayStr,
+      date_axis: [todayStr],
+      concentration: {
+        hhi_index: 0,
+        structure_label: "空白蓝海",
+        top1_mrr_share_pct: 0,
+        primary_snipe_target: null,
+      },
+      competitors: [],
+    };
+  }
+
+  const appIds = topApps.map((a) => String(a.app_id));
+  const ph = appIds.map(() => "?").join(",");
+
+  const [snapRes, painRes] = await Promise.all([
+    env.DB.prepare(
+      `SELECT app_id, snapshot_date, rating_count, rating, best_search_rank, chart_rank, chart_type
+       FROM app_snapshots
+       WHERE country = ? AND app_id IN (${ph}) AND snapshot_date >= ?
+       ORDER BY snapshot_date ASC`
+    )
+      .bind(cc, ...appIds, cutoffDate)
+      .all(),
+    env.DB.prepare(
+      `SELECT app_id, COUNT(*) AS pain_cnt
+       FROM pain_reviews
+       WHERE country = ? AND app_id IN (${ph})
+       GROUP BY app_id`
+    )
+      .bind(cc, ...appIds)
+      .all(),
+  ]);
+
+  const snapsByApp = new Map();
+  const observedDatesSet = new Set();
+  for (const sr of snapRes.results || []) {
+    const aid = String(sr.app_id);
+    if (!snapsByApp.has(aid)) snapsByApp.set(aid, []);
+    snapsByApp.get(aid).push({
+      date: sr.snapshot_date,
+      rating_count: Number(sr.rating_count || 0),
+      rating: sr.rating !== null && sr.rating !== undefined ? Number(sr.rating) : null,
+      search_rank:
+        sr.best_search_rank !== null && sr.best_search_rank !== undefined
+          ? Number(sr.best_search_rank)
+          : null,
+      chart_rank:
+        sr.chart_rank !== null && sr.chart_rank !== undefined
+          ? Number(sr.chart_rank)
+          : null,
+      is_modeled: false,
+    });
+    observedDatesSet.add(sr.snapshot_date);
+  }
+
+  const painCountByApp = new Map();
+  for (const pr of painRes.results || []) {
+    painCountByApp.set(String(pr.app_id), Number(pr.pain_cnt || 0));
+  }
+
+  // Build unified date axis: if <= 1 distinct snapshot date exists in D1, add 4 weekly backcast checkpoints so 30d relative velocity is visualizable while flagged transparently
+  let dateAxis = Array.from(observedDatesSet).sort();
+  let usesVelocityBackcast = false;
+  if (dateAxis.length < 2) {
+    usesVelocityBackcast = true;
+    const steps = 5;
+    const generated = [];
+    for (let i = steps; i >= 0; i -= 1) {
+      const d = new Date(
+        nowMs - Math.round((windowDays * i) / steps) * 86400 * 1000
+      )
+        .toISOString()
+        .slice(0, 10);
+      if (!generated.includes(d)) generated.push(d);
+    }
+    for (const d of dateAxis) {
+      if (!generated.includes(d)) generated.push(d);
+    }
+    dateAxis = generated.sort();
+  } else if (!dateAxis.includes(todayStr)) {
+    dateAxis = [...dateAxis, todayStr].sort();
+  }
+
+  const maxRatingsInTop5 = Math.max(
+    50,
+    ...topApps.map((a) => Number(a.rating_count || 0))
+  );
+
+  const competitors = topApps.map((a) => {
+    const aid = String(a.app_id);
+    const curRatings = Number(a.rating_count || 0);
+    const curRatingVal = a.rating !== null ? Number(a.rating) : null;
+    const curChart =
+      a.best_chart_rank !== null && a.best_chart_rank !== undefined
+        ? Number(a.best_chart_rank)
+        : null;
+    const sRank = Number(a.search_rank || 1);
+    const iapTiers = parseJsonCol(a.iap_tiers_json, []);
+    const missingLocales = parseJsonCol(a.missing_tier1_locales_json, []);
+    const versionHist = parseJsonCol(a.version_history_json, []);
+    const estMonthlyReviews = Number(a.est_monthly_written_reviews || 0);
+    const estDailyRatings = Number(((estMonthlyReviews * 6.5) / 30).toFixed(2));
+
+    const rawPts = snapsByApp.get(aid) || [];
+    const ptMap = new Map(rawPts.map((p) => [p.date, p]));
+    const hasAppMultiSnap = rawPts.length >= 2;
+
+    const series = dateAxis.map((d) => {
+      if (ptMap.has(d)) {
+        const exact = ptMap.get(d);
+        return { ...exact };
+      }
+      if (!usesVelocityBackcast && rawPts.length > 0) {
+        // Carry forward nearest prior snapshot or live head
+        let chosen = rawPts[0];
+        for (const p of rawPts) {
+          if (p.date <= d) chosen = p;
+        }
+        if (d === todayStr) {
+          return {
+            date: d,
+            rating_count: curRatings,
+            rating: curRatingVal ?? chosen.rating,
+            search_rank: sRank,
+            chart_rank: curChart ?? chosen.chart_rank,
+            is_modeled: false,
+          };
+        }
+        return { ...chosen, date: d };
+      }
+      // Velocity-calibrated backcast from current rating_count & L4 review velocity
+      const daysBack = Math.max(
+        0,
+        Math.round((Date.parse(todayStr) - Date.parse(d)) / 86400000) || 0
+      );
+      const fallbackDaily =
+        estDailyRatings > 0
+          ? estDailyRatings
+          : a.age_days && Number(a.age_days) > 0
+            ? Number((curRatings / Math.max(14, Number(a.age_days))).toFixed(2))
+            : 0;
+      const modeledCount = Math.max(
+        0,
+        Math.round(curRatings - fallbackDaily * daysBack)
+      );
+      return {
+        date: d,
+        rating_count: d === todayStr ? curRatings : modeledCount,
+        rating: curRatingVal,
+        search_rank: sRank,
+        chart_rank: curChart,
+        is_modeled: d !== todayStr,
+      };
+    });
+
+    const firstS = series[0];
+    const lastS = series[series.length - 1];
+    const ratingGainWindow = Math.max(
+      0,
+      Number(lastS?.rating_count || curRatings) -
+        Number(firstS?.rating_count || curRatings)
+    );
+    const spanD = Math.max(
+      1,
+      Math.round(
+        (Date.parse(lastS.date) - Date.parse(firstS.date)) / 86400000
+      ) || windowDays
+    );
+    const dailyVel = Number((ratingGainWindow / spanD).toFixed(1));
+
+    const recentReleases = versionHist
+      .map((v) => ({
+        version: String(v.version || v.versionDisplay || "").replace(/^v/i, ""),
+        date: normalizeIsoDateOnly(v.release_date || v.releaseDate),
+      }))
+      .filter((v) => v.version && v.date && v.date >= cutoffDate);
+
+    // 6-Axis Moat Score (0 - 100 each)
+    const scaleScore = Math.min(
+      100,
+      Math.round(
+        (Math.log10(curRatings + 1) / Math.log10(maxRatingsInTop5 + 1)) * 100
+      )
+    );
+    const velocityScore = Math.min(
+      100,
+      Math.round(dailyVel * 8.5 + (isAppRisingStar(a) ? 25 : 0))
+    );
+    const verDrop =
+      a.current_version_rating && curRatingVal
+        ? Math.max(0, curRatingVal - Number(a.current_version_rating))
+        : 0;
+    const painCnt = painCountByApp.get(aid) || 0;
+    const reputationScore =
+      curRatingVal !== null
+        ? Math.max(
+            8,
+            Math.min(
+              100,
+              Math.round((curRatingVal - 2.5) * 40 - verDrop * 25 - painCnt * 2)
+            )
+          )
+        : 45;
+    const staleDays =
+      a.days_since_update !== null && a.days_since_update !== undefined
+        ? Number(a.days_since_update)
+        : 180;
+    const freshnessScore = Math.max(
+      5,
+      Math.min(
+        100,
+        Math.round(100 - staleDays * 0.28 + recentReleases.length * 10)
+      )
+    );
+    const localizationScore = Math.max(
+      15,
+      Math.min(100, (5 - missingLocales.length) * 20)
+    );
+
+    const parsedComp = {
+      rank: sRank,
+      app_id: aid,
+      name: a.name,
+      subtitle: a.subtitle,
+      seller_name: a.seller_name,
+      primary_genre: a.primary_genre,
+      icon_url_100: a.icon_url_100 || a.icon_url_60,
+      store_url: a.store_url,
+      download_price: a.download_price,
+      rating: curRatingVal,
+      rating_count: curRatings,
+      current_version_rating:
+        a.current_version_rating !== null
+          ? Number(a.current_version_rating)
+          : null,
+      age_days: a.age_days,
+      days_since_update: a.days_since_update,
+      version: a.version,
+      best_chart_rank: curChart,
+      best_chart_type: a.best_chart_type,
+      has_iap_badge: Boolean(a.has_iap_badge),
+      iap_tiers: iapTiers,
+      missing_tier1_locales: missingLocales,
+      est_monthly_written_reviews: estMonthlyReviews,
+    };
+    const revEst = estimateAppRevenue(parsedComp);
+
+    const monetizationScore = Math.min(
+      100,
+      (iapTiers.length > 0 ? 55 : parsedComp.has_iap_badge ? 35 : 10) +
+        (revEst.effective_monthly_price_usd >= 4.99 ? 30 : 15) +
+        (curChart ? 15 : 0)
+    );
+
+    const moatComposite = Math.round(
+      scaleScore * 0.22 +
+        velocityScore * 0.2 +
+        reputationScore * 0.2 +
+        freshnessScore * 0.14 +
+        localizationScore * 0.12 +
+        monetizationScore * 0.12
+    );
+    const vulnerabilityScore = Math.max(5, Math.min(96, 100 - moatComposite));
+
+    return {
+      ...parsedComp,
+      revenue_estimate: revEst,
+      pain_review_count: painCnt,
+      has_multi_snapshot: hasAppMultiSnap,
+      window_rating_gain: ratingGainWindow,
+      daily_rating_velocity: dailyVel,
+      recent_releases: recentReleases,
+      moat: {
+        composite: moatComposite,
+        vulnerability: vulnerabilityScore,
+        scale: scaleScore,
+        velocity: velocityScore,
+        reputation: reputationScore,
+        freshness: freshnessScore,
+        localization: localizationScore,
+        monetization: monetizationScore,
+      },
+      series: series.map((pt) => ({
+        ...pt,
+        rating_gain_from_start: Math.max(
+          0,
+          pt.rating_count - firstS.rating_count
+        ),
+      })),
+    };
+  });
+
+  // Compute HHI Market Share Concentration based on MRR (or downloads if all free)
+  const totalMrr = competitors.reduce(
+    (s, c) => s + Number(c.revenue_estimate?.mrr_mid || 0),
+    0
+  );
+  const totalDl = Math.max(
+    1,
+    competitors.reduce(
+      (s, c) => s + Number(c.revenue_estimate?.monthly_downloads_mid || 0),
+      0
+    )
+  );
+
+  let hhi = 0;
+  let top1Share = 0;
+  for (const c of competitors) {
+    const sharePct =
+      totalMrr > 0
+        ? (Number(c.revenue_estimate?.mrr_mid || 0) / totalMrr) * 100
+        : (Number(c.revenue_estimate?.monthly_downloads_mid || 0) / totalDl) *
+          100;
+    c.market_share_pct = Number(sharePct.toFixed(1));
+    hhi += sharePct * sharePct;
+    if (sharePct > top1Share) top1Share = sharePct;
+  }
+  const hhiRounded = Math.round(hhi);
+  const structureLabel =
+    hhiRounded < 2600
+      ? "🟢 分散格局（无绝对霸主，极易切入）"
+      : hhiRounded < 4500
+        ? "🟡 双强/多寡头（适合差异化痛点侧翼包抄）"
+        : "🔴 单寡头垄断（建议避开正面对撞，切长尾+跨语系）";
+
+  // Identify #1 high-value vulnerable incumbent (high traffic/MRR + high vulnerability)
+  const snipeCandidates = [...competitors].sort(
+    (a, b) =>
+      b.moat.vulnerability *
+        Math.log10(Number(b.revenue_estimate?.monthly_downloads_mid || 10) + 10) -
+      a.moat.vulnerability *
+        Math.log10(Number(a.revenue_estimate?.monthly_downloads_mid || 10) + 10)
+  );
+  const primaryTarget = snipeCandidates[0] || null;
+
+  return {
+    keyword: kwClean,
+    category: taskRow.category,
+    opportunity_score: Number(taskRow.opportunity_score || 0),
+    window_days: windowDays,
+    window_start: dateAxis[0] || cutoffDate,
+    window_end: dateAxis[dateAxis.length - 1] || todayStr,
+    uses_velocity_backcast: usesVelocityBackcast,
+    date_axis: dateAxis,
+    concentration: {
+      hhi_index: hhiRounded,
+      structure_label: structureLabel,
+      top1_mrr_share_pct: Number(top1Share.toFixed(1)),
+      total_top5_mrr_mid: totalMrr,
+      primary_snipe_target: primaryTarget
+        ? {
+            app_id: primaryTarget.app_id,
+            name: primaryTarget.name,
+            rank: primaryTarget.rank,
+            vulnerability: primaryTarget.moat.vulnerability,
+            mrr_mid: primaryTarget.revenue_estimate?.mrr_mid || 0,
+            reason:
+              primaryTarget.days_since_update >= 240
+                ? `断更 ${primaryTarget.days_since_update} 天但仍占 #${primaryTarget.rank} 流量位`
+                : primaryTarget.rating && primaryTarget.rating < 4.1
+                  ? `评分仅 ${primaryTarget.rating}★，差评痛点密集`
+                  : (primaryTarget.missing_tier1_locales || []).length >= 3
+                    ? `缺失 ${(primaryTarget.missing_tier1_locales || []).join("/")} 等高净值语系`
+                    : "综合护城河最薄弱的变现前排竞品",
+          }
+        : null,
+    },
+    competitors,
+  };
+}
+
+export async function getAcquisitionTargetsData(env, opts = {}) {
+  await ensureD1Schema(env);
+  const cc = String(opts.country || env.DEFAULT_COUNTRY || "US").toUpperCase();
+  const strategy = String(opts.strategy || "ALL");
+  const category = String(opts.category || "ALL");
+  const qLike = safeLikePattern(opts.q || "", 40);
+  const limit = Math.max(10, Math.min(120, Number(opts.limit || 60)));
+
+  const where = [
+    "a.country = ?",
+    "COALESCE(a.rating_count, 0) >= 40",
+    "(a.has_iap_badge = 1 OR COALESCE(a.download_price, 0) > 0 OR a.best_chart_rank IS NOT NULL OR (a.iap_tiers_json IS NOT NULL AND a.iap_tiers_json != '[]'))",
+    "(COALESCE(a.days_since_update, 0) >= 150 OR (a.rating IS NOT NULL AND a.rating > 0 AND a.rating < 4.25) OR (a.current_version_rating IS NOT NULL AND a.rating IS NOT NULL AND a.current_version_rating < a.rating - 0.2))",
+  ];
+  const bindParams = [cc];
+
+  if (category && category.toUpperCase() !== "ALL") {
+    where.push("LOWER(COALESCE(a.primary_genre, '')) = LOWER(?)");
+    bindParams.push(category);
+  }
+  if (qLike) {
+    where.push(
+      "(LOWER(COALESCE(a.name, '')) LIKE ? OR LOWER(COALESCE(a.subtitle, '')) LIKE ? OR LOWER(COALESCE(a.seller_name, '')) LIKE ?)"
+    );
+    bindParams.push(qLike, qLike, qLike);
+  }
+
+  const rows = (
+    await env.DB.prepare(
+      `SELECT a.app_id, a.name, a.subtitle, a.seller_name, a.seller_url,
+              a.artist_id, a.artist_view_url, a.primary_genre,
+              COALESCE(a.icon_url_100, a.icon_url_60) AS icon_url_100,
+              a.download_price, a.rating, a.rating_count, a.current_version_rating,
+              a.age_days, a.days_since_update, a.version,
+              a.best_chart_rank, a.best_chart_type,
+              a.has_iap_badge, a.iap_tiers_json, a.missing_tier1_locales_json,
+              a.est_monthly_written_reviews, a.store_url,
+              (SELECT COUNT(*) FROM apps a2 WHERE a2.country = a.country AND a2.artist_id = a.artist_id) AS studio_app_count,
+              (SELECT COUNT(*) FROM pain_reviews p WHERE p.country = a.country AND p.app_id = a.app_id) AS pain_cnt,
+              (SELECT r.keyword
+               FROM keyword_app_rankings r
+               JOIN keyword_tasks t ON t.keyword = r.keyword AND t.country = r.country
+               WHERE r.app_id = a.app_id AND r.country = a.country AND t.stage = 'DONE'
+               ORDER BY t.opportunity_score DESC, r.search_rank ASC
+               LIMIT 1) AS top_keyword
+       FROM apps a
+       WHERE ${where.join(" AND ")}
+       ORDER BY COALESCE(a.rating_count, 0) DESC
+       LIMIT 360`
+    )
+      .bind(...bindParams)
+      .all()
+  ).results || [];
+
+  const targets = [];
+  for (const r of rows) {
+    const parsedApp = {
+      app_id: String(r.app_id),
+      name: r.name,
+      subtitle: r.subtitle,
+      seller_name: r.seller_name,
+      seller_url: r.seller_url,
+      artist_id: r.artist_id,
+      artist_view_url: r.artist_view_url,
+      primary_genre: r.primary_genre,
+      icon_url_100: r.icon_url_100,
+      download_price: r.download_price,
+      rating: r.rating !== null ? Number(r.rating) : null,
+      rating_count: Number(r.rating_count || 0),
+      current_version_rating:
+        r.current_version_rating !== null
+          ? Number(r.current_version_rating)
+          : null,
+      age_days: r.age_days !== null ? Number(r.age_days) : null,
+      days_since_update:
+        r.days_since_update !== null ? Number(r.days_since_update) : null,
+      version: r.version,
+      best_chart_rank:
+        r.best_chart_rank !== null ? Number(r.best_chart_rank) : null,
+      best_chart_type: r.best_chart_type,
+      has_iap_badge: Boolean(r.has_iap_badge),
+      iap_tiers: parseJsonCol(r.iap_tiers_json, []),
+      missing_tier1_locales: parseJsonCol(r.missing_tier1_locales_json, []),
+      est_monthly_written_reviews: Number(r.est_monthly_written_reviews || 0),
+      store_url: r.store_url,
+      top_keyword: r.top_keyword || null,
+    };
+
+    const revEst = estimateAppRevenue(parsedApp);
+    if (revEst.mrr_mid <= 0 && revEst.monthly_downloads_mid < 200) continue;
+
+    const staleDays = parsedApp.days_since_update || 0;
+    const ratingVal = parsedApp.rating || 4.5;
+    const verBleed =
+      parsedApp.current_version_rating && parsedApp.rating
+        ? Math.max(0, parsedApp.rating - parsedApp.current_version_rating)
+        : 0;
+    const studioSize = Math.max(1, Number(r.studio_app_count || 1));
+    const painCnt = Number(r.pain_cnt || 0);
+    const missingLocCnt = parsedApp.missing_tier1_locales.length;
+
+    const flags = [];
+    if (staleDays >= 270) flags.push("abandoned");
+    if (ratingVal < 4.1 || verBleed >= 0.25 || painCnt >= 3)
+      flags.push("rating_bleed");
+    if (studioSize <= 2 && staleDays >= 180) flags.push("buyout");
+    if (ratingVal < 4.15 || missingLocCnt >= 3) flags.push("snipe");
+
+    const primaryPlaybook =
+      studioSize <= 2 && staleDays >= 210 ? "buyout" : "snipe";
+    if (!flags.includes(primaryPlaybook)) flags.push(primaryPlaybook);
+
+    if (strategy !== "ALL" && !flags.includes(strategy)) continue;
+
+    // Distress & Opportunity Alpha Score (0 - 99.5)
+    const cashWeight = Math.min(
+      36,
+      Math.log10(Math.max(100, revEst.mrr_mid) + 1) * 8.2
+    );
+    const abandonWeight = Math.min(28, (staleDays / 365) * 18);
+    const bleedWeight = Math.min(
+      24,
+      Math.max(0, (4.4 - ratingVal) * 16) + verBleed * 14 + painCnt * 1.5
+    );
+    const arbWeight = Math.min(
+      12,
+      missingLocCnt * 2.2 + (studioSize === 1 ? 4 : 0)
+    );
+    const dealScore = Number(
+      Math.min(
+        99.5,
+        Math.max(20, cashWeight + abandonWeight + bleedWeight + arbWeight)
+      ).toFixed(1)
+    );
+
+    const netArr = Math.round(revEst.mrr_mid * 12 * 0.85);
+    // Distressed multiple discounts older/decaying apps (1.8x - 2.7x Net ARR)
+    const distressedMultLow = staleDays >= 365 ? 1.8 : 2.1;
+    const distressedMultHigh = staleDays >= 365 ? 2.5 : 2.9;
+    const buyoutLow = Math.round(netArr * distressedMultLow);
+    const buyoutHigh = Math.round(netArr * distressedMultHigh);
+    // Post-turnaround valuation assumes +35% paywall/locale lift sold at 4.2x ARR
+    const turnaroundExitVal = Math.round(netArr * 1.35 * 4.2);
+
+    const effMonthly = Math.max(4.99, revEst.effective_monthly_price_usd || 5.99);
+    const asaConquestMaxCpt = Number(
+      Math.max(0.35, Math.min(4.8, (effMonthly * 2.4 * 0.85 * 0.48 * 0.032) / 3)).toFixed(2)
+    );
+
+    const diagnoses = [];
+    if (staleDays >= 180) diagnoses.push(`已断更 ${staleDays} 天`);
+    if (ratingVal < 4.15) diagnoses.push(`低星口碑 (${ratingVal}★)`);
+    if (verBleed >= 0.25)
+      diagnoses.push(`新版掉分 (-${verBleed.toFixed(1)}★)`);
+    if (missingLocCnt >= 2)
+      diagnoses.push(`缺 ${parsedApp.missing_tier1_locales.slice(0, 3).join("/")} 语系`);
+    if (studioSize === 1) diagnoses.push("独立单包作者（易谈收购）");
+
+    targets.push({
+      ...parsedApp,
+      studio_app_count: studioSize,
+      pain_review_count: painCnt,
+      revenue_estimate: revEst,
+      deal_score: dealScore,
+      primary_playbook: primaryPlaybook,
+      flags,
+      diagnosis_summary: diagnoses.join(" · ") || "存量现金流老品",
+      ma_economics: {
+        est_net_arr_usd: netArr,
+        distressed_buyout_low_usd: buyoutLow,
+        distressed_buyout_high_usd: buyoutHigh,
+        turnaround_exit_valuation_usd: turnaroundExitVal,
+        value_creation_multiple:
+          buyoutHigh > 0
+            ? Number((turnaroundExitVal / ((buyoutLow + buyoutHigh) / 2)).toFixed(1))
+            : 2.2,
+        asa_conquest_max_cpt_usd: asaConquestMaxCpt,
+      },
+    });
+  }
+
+  targets.sort(
+    (a, b) =>
+      b.deal_score - a.deal_score ||
+      b.revenue_estimate.mrr_mid - a.revenue_estimate.mrr_mid
+  );
+
+  const buyoutCount = targets.filter((t) => t.primary_playbook === "buyout").length;
+  const snipeCount = targets.length - buyoutCount;
+  const totalDistressedArr = targets.reduce(
+    (s, t) => s + Number(t.ma_economics?.est_net_arr_usd || 0),
+    0
+  );
+
+  return {
+    count: Math.min(limit, targets.length),
+    summary: {
+      total_qualified: targets.length,
+      buyout_candidates: buyoutCount,
+      snipe_candidates: snipeCount,
+      total_distressed_net_arr_usd: totalDistressedArr,
+    },
+    items: targets.slice(0, limit),
+  };
+}
+
+

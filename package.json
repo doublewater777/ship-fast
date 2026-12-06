@@ -1,0 +1,47 @@
+{
+  "name": "ship-fast-opportunity-radar",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Global iOS Subscription Opportunity Radar — TanStack Start + shadcn/ui (Base UI + Tailwind v4) + Cloudflare Workers, D1 & R2",
+  "scripts": {
+    "dev": "vite dev",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "cf:typegen": "wrangler types",
+    "cf:migrate:local": "npx wrangler d1 migrations apply ship-fast-radar-db --local",
+    "cf:migrate:remote": "npx wrangler d1 migrations apply ship-fast-radar-db --remote",
+    "cf:export": "python3 scripts/export_to_cloudflare.py --out-dir data/cloudflare_export",
+    "cf:sync:local": "bash scripts/sync_to_cloudflare.sh --local",
+    "cf:sync:remote": "bash scripts/sync_to_cloudflare.sh --remote",
+    "cf:push": "python3 scripts/push_delta_to_cloudflare.py",
+    "radar:backfill:l5": "python3 scripts/backfill_l5_top5.py",
+    "radar:snapshot": "python3 scripts/refresh_snapshots.py",
+    "cf:deploy": "vite build && npx wrangler deploy",
+    "test": "python3 scripts/test_scanner_resume.py && python3 scripts/test_web_dashboard.py && node --test scripts/test_cloudflare_worker.mjs"
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.9.0",
+    "@tanstack/react-router": "^1.170.0",
+    "@tanstack/react-start": "^1.170.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "lucide-react": "^1.88.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "sonner": "^2.0.8",
+    "tailwind-merge": "^3.7.3"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "latest",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "latest",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.7.0",
+    "vite": "^8.0.0",
+    "wrangler": "^4.0.0"
+  }
+}

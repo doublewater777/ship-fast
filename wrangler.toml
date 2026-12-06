@@ -1,0 +1,31 @@
+#:schema node_modules/wrangler/config-schema.json
+name = "ship-fast-radar"
+main = "src/server.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Note: Do NOT set `[assets]` manually when using `@cloudflare/vite-plugin`.
+# `vite build` automatically generates the Worker bundle, client assets & `.wrangler/deploy/config.json`.
+
+# Cloudflare D1 Structured Relational Store (60+ indexed columns, <5ms edge queries)
+[[d1_databases]]
+binding = "DB"
+database_name = "ship-fast-radar-db"
+database_id = "b2252204-00d8-41c7-a94d-17ff0efb1f59"
+migrations_dir = "cloudflare/migrations"
+
+# Cloudflare R2 Lossless Raw Apple Payload Vault (zero egress fee, no 2MB row cap)
+[[r2_buckets]]
+binding = "RAW_BUCKET"
+bucket_name = "ship-fast-radar-raw"
+
+# Cloud Edge Patrol Cron: runs every 6 hours via `src/server.ts` `scheduled()`
+[triggers]
+crons = ["15 */6 * * *"]
+
+[vars]
+DEFAULT_COUNTRY = "US"
+EXPAND_TOP_HINTS = "2"
+
+[observability]
+enabled = true

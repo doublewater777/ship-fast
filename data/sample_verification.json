@@ -1,0 +1,366 @@
+{
+  "verified_at": "2026-12-03T23:59:30.590268+00:00",
+  "seed_term": "cleaning schedule",
+  "l1_hints_count": 10,
+  "l1_hints_top10": [
+    {
+      "rank": 1,
+      "term": "home cleaning schedule free",
+      "priority": null
+    },
+    {
+      "rank": 2,
+      "term": "cleaning schedule",
+      "priority": null
+    },
+    {
+      "rank": 3,
+      "term": "cleaning schedule: tilekeep",
+      "priority": null
+    },
+    {
+      "rank": 4,
+      "term": "housekind: cleaning schedule",
+      "priority": null
+    },
+    {
+      "rank": 5,
+      "term": "grime time: cleaning schedule",
+      "priority": null
+    },
+    {
+      "rank": 6,
+      "term": "cleaning schedule free",
+      "priority": null
+    },
+    {
+      "rank": 7,
+      "term": "free cleaning schedule app",
+      "priority": null
+    },
+    {
+      "rank": 8,
+      "term": "weekly cleaning schedule",
+      "priority": null
+    },
+    {
+      "rank": 9,
+      "term": "daily cleaning schedule",
+      "priority": null
+    },
+    {
+      "rank": 10,
+      "term": "chorefriend cleaning schedule",
+      "priority": null
+    }
+  ],
+  "l2_utilities_chart_top5": [
+    {
+      "rank": 1,
+      "app_id": "6753807741",
+      "bundle_id": "com.fireapps.marquis.YapExperience",
+      "name": "frenzy - friends only",
+      "artist": "Fire Apps Ltd",
+      "category": "Utilities",
+      "release_date": "2025-12-12T00:00:00-07:00"
+    },
+    {
+      "rank": 2,
+      "app_id": "284815942",
+      "bundle_id": "com.google.GoogleMobile",
+      "name": "Google",
+      "artist": "Google",
+      "category": "Utilities",
+      "release_date": "2019-02-12T00:00:00-07:00"
+    },
+    {
+      "rank": 3,
+      "app_id": "535886823",
+      "bundle_id": "com.google.chrome.ios",
+      "name": "Google Chrome",
+      "artist": "Google",
+      "category": "Utilities",
+      "release_date": "2012-06-28T12:57:38-07:00"
+    },
+    {
+      "rank": 4,
+      "app_id": "388497605",
+      "bundle_id": "com.google.Authenticator",
+      "name": "Google Authenticator",
+      "artist": "Google",
+      "category": "Utilities",
+      "release_date": "2010-09-20T00:29:36-07:00"
+    },
+    {
+      "rank": 5,
+      "app_id": "1510944943",
+      "bundle_id": "com.codeway.cleanerplus",
+      "name": "Cleanup: Phone Storage Cleaner",
+      "artist": "CODEWAY TECHNOLOGIES - FZCO",
+      "category": "Utilities",
+      "release_date": "2020-12-05T00:00:00-07:00"
+    }
+  ],
+  "l3_landscape_summary": {
+    "keyword": "cleaning schedule",
+    "country": "US",
+    "ranking_source": "itunes_search",
+    "result_count": 13,
+    "median_rating_count": 1920,
+    "clone_stampede_count": 0,
+    "is_vibe_coding_crowded": false,
+    "pain_target_count": 1
+  },
+  "l3_top5_apps": [
+    {
+      "app_id": "1564891793",
+      "bundle_id": "com.cklab.cleaning",
+      "name": "Tidy: House Cleaning Schedule",
+      "artist_id": 1449875964,
+      "seller_name": "Chakhouski Artsiom",
+      "primary_genre": "Productivity",
+      "primary_genre_id": 6007,
+      "download_price": 0.0,
+      "rating": 4.67,
+      "rating_count": 1920,
+      "release_date": "2022-02-22T08:00:00Z",
+      "age_days": 1745,
+      "last_updated": "2026-12-02T21:20:43Z",
+      "days_since_update": 1,
+      "version": "5.8.4",
+      "languages": [
+        "DA",
+        "DE",
+        "EN",
+        "ES",
+        "FR",
+        "IT",
+        "JA",
+        "KO",
+        "NB",
+        "NL",
+        "PT",
+        "RU",
+        "SV"
+      ],
+      "language_count": 13,
+      "missing_tier1_locales": [
+        "ZH"
+      ],
+      "store_url": "https://apps.apple.com/us/app/tidy-house-cleaning-schedule/id1564891793?uo=4",
+      "search_rank": 1
+    },
+    {
+      "app_id": "1498897320",
+      "bundle_id": "app.sweepy.sweepy",
+      "name": "Sweepy: Home Cleaning Schedule",
+      "artist_id": 1787072141,
+      "seller_name": "Appsent (U.S.)",
+      "primary_genre": "Productivity",
+      "primary_genre_id": 6007,
+      "download_price": 0.0,
+      "rating": 4.72,
+      "rating_count": 10842,
+      "release_date": "2020-03-25T07:00:00Z",
+      "age_days": 2444,
+      "last_updated": "2026-02-04T17:52:14Z",
+      "days_since_update": 302,
+      "version": "6.2.0",
+      "languages": [
+        "DE",
+        "EN",
+        "FR",
+        "IT",
+        "JA",
+        "NL",
+        "RU",
+        "UK"
+      ],
+      "language_count": 8,
+      "missing_tier1_locales": [
+        "ES",
+        "ZH"
+      ],
+      "store_url": "https://apps.apple.com/us/app/sweepy-home-cleaning-schedule/id1498897320?uo=4",
+      "search_rank": 2
+    },
+    {
+      "app_id": "595339588",
+      "bundle_id": "com.todyapp.tody",
+      "name": "Tody",
+      "artist_id": 882692718,
+      "seller_name": "Looploop IVS",
+      "primary_genre": "Productivity",
+      "primary_genre_id": 6007,
+      "download_price": 0.0,
+      "rating": 4.83,
+      "rating_count": 10975,
+      "release_date": "2013-01-29T01:59:53Z",
+      "age_days": 5056,
+      "last_updated": "2026-11-18T07:58:41Z",
+      "days_since_update": 15,
+      "version": "6.7.3",
+      "languages": [
+        "DA",
+        "DE",
+        "EN",
+        "ES",
+        "FR",
+        "JA",
+        "NL",
+        "PT",
+        "RU",
+        "SV"
+      ],
+      "language_count": 10,
+      "missing_tier1_locales": [
+        "ZH"
+      ],
+      "store_url": "https://apps.apple.com/us/app/tody/id595339588?uo=4",
+      "search_rank": 3
+    },
+    {
+      "app_id": "1115477521",
+      "bundle_id": "com.FlyLady.Premium",
+      "name": "FlyLady: Routines & Cleaning",
+      "artist_id": 1115477520,
+      "seller_name": "FLY Premium Services, inc.",
+      "primary_genre": "Lifestyle",
+      "primary_genre_id": 6012,
+      "download_price": 0.0,
+      "rating": 4.86,
+      "rating_count": 23603,
+      "release_date": "2016-05-26T01:59:06Z",
+      "age_days": 3843,
+      "last_updated": "2026-08-31T05:02:26Z",
+      "days_since_update": 94,
+      "version": "4.0.3",
+      "languages": [
+        "EN"
+      ],
+      "language_count": 1,
+      "missing_tier1_locales": [
+        "DE",
+        "JA",
+        "FR",
+        "ES",
+        "ZH"
+      ],
+      "store_url": "https://apps.apple.com/us/app/flylady-routines-cleaning/id1115477521?uo=4",
+      "search_rank": 4
+    },
+    {
+      "app_id": "6749845894",
+      "bundle_id": "com.ferhatAksoy.cleaningChecklist",
+      "name": "ADHD Cleaning Checklist",
+      "artist_id": 1557621498,
+      "seller_name": "Ferhat Aksoy",
+      "primary_genre": "Productivity",
+      "primary_genre_id": 6007,
+      "download_price": 0.0,
+      "rating": 4.77,
+      "rating_count": 13,
+      "release_date": "2025-10-06T07:00:00Z",
+      "age_days": 423,
+      "last_updated": "2026-12-02T13:36:19Z",
+      "days_since_update": 1,
+      "version": "1.5.2",
+      "languages": [
+        "DE",
+        "EN",
+        "ES",
+        "FR",
+        "IT",
+        "JA",
+        "NL",
+        "PT",
+        "RU"
+      ],
+      "language_count": 9,
+      "missing_tier1_locales": [
+        "ZH"
+      ],
+      "store_url": "https://apps.apple.com/us/app/adhd-cleaning-checklist/id6749845894?uo=4",
+      "search_rank": 5
+    }
+  ],
+  "l4_reviews_sample": {
+    "app_id": "1564891793",
+    "fetched_written_reviews": 75,
+    "written_reviews_last_30d": 2,
+    "estimated_monthly_written_reviews": 2.0,
+    "low_star_count_in_sample": 40,
+    "pain_quotes": [
+      {
+        "rating": 1,
+        "title": "okay not great",
+        "body": "i used the app about 2 weeks and it's easier to write it down and cross it off as I go getting in and out of the app every time you do something is not very time efficient. I've also tried to cancel my subscription and there's nowhere to do that so they keep taking money out of my account every month for an app. I'm not using a big rip off.",
+        "version": "5.7.1",
+        "updated": "2026-10-19T20:16:02-07:00",
+        "days_ago": 44
+      },
+      {
+        "rating": 1,
+        "title": "Not going to use it since you’ve added AI.",
+        "body": "I’ve no use for any app that uses AI.   Deleted.",
+        "version": "5.6.2",
+        "updated": "2026-10-07T19:37:16-07:00",
+        "days_ago": 56
+      },
+      {
+        "rating": 1,
+        "title": "Bad customer service",
+        "body": "I signed up for the free trial. Later I decided to cancel but I couldn’t find the cancelation button on the app. I emailed the customer service department. No one has ever replied to my messages and I had to pay for the whole year. If anyone figures out how to cancel please let me know.",
+        "version": "5.1.1",
+        "updated": "2026-09-05T07:44:08-07:00",
+        "days_ago": 89
+      },
+      {
+        "rating": 1,
+        "title": "Can’t delete checklists",
+        "body": "I paid for a subscription thinking the bug that doesn’t allow you to delete checklists was a feature, but I still can’t remove them. Now I have a bunch of garbage not applicable checklists I have to look at. Fix it.",
+        "version": "5.1.0",
+        "updated": "2026-08-28T16:21:58-07:00",
+        "days_ago": 97
+      },
+      {
+        "rating": 2,
+        "title": "Needs work and reachable support",
+        "body": "Update 7/16/2026 - I have all my apps set to automatically update, so I had (and currently have) the latest version, but the issue still exists. Instagram link is also still broken. \n\nHas a bug that prevents adding notes to tasks.  Each letter, when typed, appears to be instantly deleted.  Contact link tries to open Outlook, which I do not use, instead of just showing an email address.  Link to contact support in App Store goes to a broken Instagram page.",
+        "version": "5.0.2",
+        "updated": "2026-07-16T07:19:35-07:00",
+        "days_ago": 140
+      },
+      {
+        "rating": 1,
+        "title": "Gone downhill",
+        "body": "This app used to be great. Now it’s hard to use or do anything. Ugh. Someone make a new app like it used to be.",
+        "version": "5.0.2",
+        "updated": "2026-06-04T06:18:29-07:00",
+        "days_ago": 182
+      },
+      {
+        "rating": 1,
+        "title": "Nothing to do without premium",
+        "body": "You can’t do anything! So much annoying premium pop-ups I’m a 17 year old I can’t do  premium a better recommendation is me+ you can actually do things there is still premium stuff though ugh",
+        "version": "4.2.1",
+        "updated": "2026-03-22T13:45:08-07:00",
+        "days_ago": 256
+      },
+      {
+        "rating": 1,
+        "title": "Not user friendly & glitchy",
+        "body": "I paid the $6 premium to get a full feel for a month. It has great potential but it’s not user friendly at all. I’ve spent a couple hours trying to figure out how to create and plan my schedule just for my selections to clear out or the task disappear. \n\nThere are a lot of great pre-built check lists but no way to add them to your calendar as a To-Do. \n\nTried creating my own checklist for a weekly bathroom cleaning, it saved my selections and then when I went back they were not showing in the list even though they’re showing selected in the Edit.",
+        "version": "4.0.3",
+        "updated": "2026-01-28T19:27:17-07:00",
+        "days_ago": 308
+      }
+    ]
+  },
+  "l5_iap_sample": {
+    "app_id": "1564891793",
+    "url": "https://apps.apple.com/us/app/tidy-house-cleaning-schedule/id1564891793",
+    "has_iap_badge": false,
+    "iap_tiers": []
+  }
+}
