@@ -1,0 +1,556 @@
+#!/usr/bin/env node
+/**
+ * ShipFast Venture Terminal — Agent-First CLI (`shipfast`)
+ *
+ * Designed for both AI Coding/Research Agents (Claude Code, Gemini, Cursor, Codex)
+ * and human operators. Outputs deterministic JSON with explicit 3-tier Data Provenance
+ * (`official_apple_raw`, `ai_inference`, `model_estimate`) by default, or `--md` for Markdown.
+ *
+ * Subcommands:
+ *   node scripts/shipfast_cli.mjs stats [--md]
+ *   node scripts/shipfast_cli.mjs tracks [--grade SA|S|A|B|D] [--category X] [--min-score N] [--min-mrr N] [--sort score_desc|replicability_desc|asa_desc|mrr_desc] [--q TEXT] [--limit 15] [--md]
+ *   node scripts/shipfast_cli.mjs inspect <keyword> [--md]
+ *   node scripts/shipfast_cli.mjs blueprint <keyword> [--out-dir DIR] [--md]
+ *   node scripts/shipfast_cli.mjs acquisitions [--strategy all|buyout|snipe|abandoned|rating_bleed] [--limit 15] [--md]
+ *   node scripts/shipfast_cli.mjs movers [--days 30] [--alert ALL|rating_surge|chart_jump|new_rocket|aso_jump] [--limit 15] [--md]
+ *   node scripts/shipfast_cli.mjs history <app_id> [--days 30]
+ *   node scripts/shipfast_cli.mjs portfolio [--keywords "kw1,kw2"] [--auto 5] [--months 12] [--md]
+ *   node scripts/shipfast_cli.mjs asa-sync [--country US] [--verbose]
+ */
+
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+import {
+  getAcquisitionTargetsData,
+  getAppTrajectoryDetail,
+  getMoversAndShakersData,
+  getOpportunitiesData,
+  getOpportunityDetailData,
+  getStatsData,
+} from "../src/lib/radar-service.js";
+import { formatCompactCount, formatCompactUsd } from "../src/lib/revenue-estimator.js";
+import {
+  buildExecutionBlueprint,
+  buildPortfolioIcDeckMarkdown,
+  buildVentureThesis,
+  clusterPainReviews,
+  selectOptimalVentureBasket,
+  simulateVenturePortfolio,
+} from "../src/lib/venture-intelligence.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, "..");
+
+const PROVENANCE_CONTRACT = {
+  official_apple_raw:
+    "100% real data collected from Apple Official APIs (L1 Search Hints, L2 Search Ranks, L3 iTunes Lookup, L4 RSS Charts & User Reviews, L5 Web Storefront IAP/Histograms, and Apple Ads Official Search Popularity SP 1-100 when non-null).",
+  ai_inference:
+    "Algorithmic / AI synthesis derived from official Apple metadata & review text (Win Score 0-100, Replicability Grade S/A/B/D, 5-Engine Growth Attribution %, Pain Clusters, 6-Locale ASO & StoreKit Blueprints).",
+  model_estimate:
+    "Industry funnel benchmark financial estimates (Monthly Downloads, MRR/ARR, LTV/CPA/Max CPT, M&A 1.8x-4.2x Valuations, Portfolio Cashflow/MOIC). Apple NEVER discloses private competitor revenue or download counts.",
+};
+
+function parseArgs(argv) {
+  const positional = [];
+  const flags = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const tok = argv[i];
+    if (tok.startsWith("--")) {
+      const key = tok.slice(2);
+      const next = argv[i + 1];
+      if (!next || next.startsWith("--")) {
+        flags[key] = true;
+      } else {
+        flags[key] = next;
+        i += 1;
+      }
+    } else {
+      positional.push(tok);
+    }
+  }
+  return { cmd: positional[0] || "help", rest: positional.slice(1), flags };
+}
+
+function openD1CompatEnv(country = "US") {
+  const mfDir = path.join(
+    REPO_ROOT,
+    ".wrangler/state/v3/d1/miniflare-D1DatabaseObject"
+  );
+  let dbPath = "";
+  if (fs.existsSync(mfDir)) {
+    const mfFile = fs.readdirSync(mfDir).find((f) => f.endsWith(".sqlite"));
+    if (mfFile) dbPath = path.join(mfDir, mfFile);
+  }
+  if (!dbPath || !fs.existsSync(dbPath)) {
+    dbPath = path.join(REPO_ROOT, "data", "radar.sqlite");
+  }
+  if (!fs.existsSync(dbPath)) {
+    throw new Error(`Database not found at ${dbPath}. Run 'npm run cf:sync:local' first.`);
+  }
+
+  const db = new DatabaseSync(dbPath);
+  // Ensure radar.sqlite has D1 compat columns if falling back directly to radar.sqlite
+  const ktCols = new Set(db.prepare("PRAGMA table_info(keyword_tasks)").all().map((r) => r.name));
+  for (const [col, typ] of [
+    ["has_raw_hints", "INTEGER DEFAULT 0"],
+    ["has_raw_search", "INTEGER DEFAULT 0"],
+    ["r2_hints_key", "TEXT"],
+    ["r2_search_key", "TEXT"],
+    ["asa_popularity", "INTEGER"],
+    ["asa_popularity_in_genre", "INTEGER"],
+    ["asa_rank_in_genre", "INTEGER"],
+    ["asa_genre", "TEXT"],
+    ["asa_popularity_source", "TEXT"],
+    ["asa_fetched_at", "TEXT"],
+  ]) {
+    if (!ktCols.has(col)) db.exec(`ALTER TABLE keyword_tasks ADD COLUMN ${col} ${typ}`);
+  }
+  const appCols = new Set(db.prepare("PRAGMA table_info(apps)").all().map((r) => r.name));
+  for (const [col, typ] of [
+    ["has_raw_lookup", "INTEGER DEFAULT 0"],
+    ["has_raw_chart", "INTEGER DEFAULT 0"],
+    ["has_raw_web", "INTEGER DEFAULT 0"],
+    ["r2_lookup_key", "TEXT"],
+    ["r2_chart_key", "TEXT"],
+    ["r2_web_key", "TEXT"],
+  ]) {
+    if (!appCols.has(col)) db.exec(`ALTER TABLE apps ADD COLUMN ${col} ${typ}`);
+  }
+  const khCols = new Set(db.prepare("PRAGMA table_info(keyword_hints)").all().map((r) => r.name));
+  if (!khCols.has("asa_popularity")) {
+    db.exec("ALTER TABLE keyword_hints ADD COLUMN asa_popularity INTEGER");
+  }
+
+  return {
+    db,
+    dbPath,
+    env: {
+      DEFAULT_COUNTRY: country.toUpperCase(),
+      DB: {
+        prepare(sql) {
+          let bound = [];
+          return {
+            bind(...args) {
+              bound = args.map((v) => (v === undefined ? null : v));
+              return this;
+            },
+            async all() {
+              return { results: db.prepare(sql).all(...bound) };
+            },
+            async first() {
+              return db.prepare(sql).get(...bound) ?? null;
+            },
+            async run() {
+              const info = db.prepare(sql).run(...bound);
+              return { success: true, meta: { changes: info.changes } };
+            },
+          };
+        },
+        async batch(stmts) {
+          for (const s of stmts) await s.run();
+          return [];
+        },
+      },
+    },
+  };
+}
+
+function shapeTrackForAgent(it) {
+  return {
+    official_apple_raw: {
+      keyword: it.keyword,
+      category: it.category,
+      depth: it.depth || 0,
+      source_seed: it.source_seed,
+      asa_search_popularity_1to100: it.asa_popularity ?? null,
+      asa_rank_in_genre: it.asa_rank_in_genre ?? null,
+      asa_genre: it.asa_genre ?? null,
+      median_rating_count: it.median_rating_count || 0,
+      pain_target_count: it.pain_target_count || 0,
+      rising_star_count: it.rising_star_count || 0,
+      clone_90d_count: it.clone_stampede_count || 0,
+      missing_tier1_locales: it.missing_locales_hint || [],
+      top1_competitor: it.top_competitors?.[0]
+        ? {
+            app_id: it.top_competitors[0].app_id,
+            name: it.top_competitors[0].name,
+            rating: it.top_competitors[0].rating,
+            rating_count: it.top_competitors[0].rating_count,
+            days_since_update: it.top_competitors[0].days_since_update,
+          }
+        : null,
+    },
+    ai_inference: {
+      opportunity_score: Number(it.opportunity_score || 0),
+      signals: it.signal_types || [],
+      replicability_grade: it.replicability?.grade || "B",
+      replicability_score: it.replicability?.score || 0,
+      verdict_label: it.replicability?.verdict_label || "",
+      dominant_growth_engine: it.replicability?.dominant_engine
+        ? {
+            key: it.replicability.dominant_engine.key,
+            label: it.replicability.dominant_engine.shortLabel,
+            pct: it.replicability.dominant_engine.pct,
+          }
+        : null,
+      channel_mix: (it.replicability?.channel_mix || []).map((m) => ({
+        key: m.key,
+        label: m.shortLabel,
+        pct: m.pct,
+      })),
+      how_they_grew_summary: it.replicability?.how_they_grew_summary || "",
+      follow_playbook: it.replicability?.follow_playbook || "",
+      trap_warnings: it.replicability?.trap_warnings || [],
+    },
+    model_estimate: {
+      top5_mrr_low_usd: it.market_estimate?.mrr_low || 0,
+      top5_mrr_mid_usd: it.market_estimate?.mrr_mid || 0,
+      top5_mrr_high_usd: it.market_estimate?.mrr_high || 0,
+      top5_arr_mid_usd: (it.market_estimate?.mrr_mid || 0) * 12,
+      top5_monthly_downloads_mid: it.market_estimate?.monthly_downloads_mid || 0,
+    },
+  };
+}
+
+function printHelp() {
+  console.log(`ShipFast Venture Terminal CLI (Agent & Operator Edition)
+
+Usage:
+  npm run shipfast -- <command> [options]
+
+Commands:
+  stats                          Show database & provenance macro telemetry
+  tracks                         Query & filter ranked iOS opportunity tracks
+    --grade SA|S|A|B|D           Filter by AI Replicability Grade (SA = Green-light S+A)
+    --category <name>            Filter by App Store category (e.g. Utilities, Business)
+    --min-score <0-100>          Minimum AI opportunity win score
+    --min-mrr <usd>              Minimum model-estimated Top-5 MRR (USD)
+    --sort <mode>                score_desc | replicability_desc | asa_desc | mrr_desc | pain_desc
+    --q <text>                   Search keyword, competitor name, or review pain text
+    --limit <n>                  Max rows (default: 15)
+    --md                         Output human-readable Markdown table instead of JSON
+  inspect <keyword> [--md]       Full 360 dossier: official L1-L5, AI growth attribution, pain clusters & unit economics
+  blueprint <keyword> [--out-dir <dir>]
+                                 Generate 6-locale ASO pack (<=30/100 chars), StoreKit 2 .storekit JSON & 4 ASA campaigns
+  acquisitions [--strategy all|buyout|snipe|abandoned|rating_bleed] [--limit 15] [--md]
+                                 Distressed cash-cow M&A buyout & ASA brand-conquest targets
+  movers [--days 30] [--limit 15] [--md]
+                                 7-30d rating surge & chart jump radar from app_snapshots
+  history <app_id> [--days 30]   Single competitor 30d dual-axis trajectory + version release milestones
+  portfolio [--auto 5 | --keywords "kw1,kw2"] [--months 12|18|24] [--md]
+                                 Multi-app capital allocator simulation & LP IC memorandum
+  asa-sync [--country US] [--verbose]
+                                 Sync Official Apple Ads Search Popularity (SP 1-100) using .env credentials
+`);
+}
+
+async function main() {
+  const { cmd, rest, flags } = parseArgs(process.argv.slice(2));
+  const country = String(flags.country || "US").toUpperCase();
+  const asMd = Boolean(flags.md);
+
+  if (cmd === "help" || flags.help || flags.h) {
+    printHelp();
+    return;
+  }
+
+  if (cmd === "asa-sync") {
+    const extra = ["--country", country];
+    if (flags.verbose) extra.push("--verbose");
+    if (flags["push-url"]) extra.push("--push-url", String(flags["push-url"]));
+    const res = spawnSync(
+      process.execPath,
+      [path.join(__dirname, "sync_asa_popularity.mjs"), ...extra],
+      { stdio: "inherit", cwd: REPO_ROOT }
+    );
+    process.exit(res.status ?? 0);
+  }
+
+  const { db, env } = openD1CompatEnv(country);
+  try {
+    if (cmd === "stats") {
+      const stats = await getStatsData(env, country);
+      const opps = await getOpportunitiesData(env, { country, stage: "DONE" });
+      const grades = { S: 0, A: 0, B: 0, D: 0 };
+      for (const it of opps.items) {
+        const g = it.replicability?.grade || "B";
+        grades[g] = (grades[g] || 0) + 1;
+      }
+      const payload = {
+        data_provenance_contract: PROVENANCE_CONTRACT,
+        official_apple_raw: {
+          country: stats.country,
+          task_stages: stats.task_stages,
+          total_unique_apps: stats.total_unique_apps,
+          multi_app_developers: stats.multi_app_developers,
+          stored_pain_quotes: stats.stored_pain_quotes,
+          stored_all_reviews: stats.stored_all_reviews,
+          tracks_with_official_asa_popularity: stats.tracks_with_official_asa || 0,
+        },
+        ai_inference: {
+          replicability_grade_distribution: grades,
+          signal_counts: stats.signal_counts,
+        },
+      };
+      if (asMd) {
+        console.log(`# ShipFast Venture Terminal Telemetry (${country})`);
+        console.log(`- [🍏 Official] DONE Tracks: ${stats.task_stages?.DONE || 0} | Unique Apps: ${stats.total_unique_apps} | Multi-App Studios: ${stats.multi_app_developers} | Official ASA Tracks: ${stats.tracks_with_official_asa || 0}`);
+        console.log(`- [🧠 AI Inference] Replicability Grades: S=${grades.S}, A=${grades.A}, B=${grades.B}, D=${grades.D}`);
+      } else {
+        console.log(JSON.stringify(payload, null, 2));
+      }
+      return;
+    }
+
+    if (cmd === "tracks") {
+      const limit = Math.max(1, Math.min(250, Number(flags.limit || 15)));
+      const out = await getOpportunitiesData(env, {
+        country,
+        category: flags.category || "ALL",
+        signal_type: flags.signal || "ALL",
+        min_score: Number(flags["min-score"] || 0),
+        min_mrr: Number(flags["min-mrr"] || 0),
+        crowding: flags.crowding || "all",
+        replicability: flags.grade || "ALL",
+        stage: flags.stage || "SCANNED",
+        q: flags.q || "",
+        sort: flags.sort || "score_desc",
+      });
+      const sliced = out.items.slice(0, limit).map(shapeTrackForAgent);
+      if (asMd) {
+        console.log(`| # | 🍏 Keyword | 🍏 ASA SP | 🧠 Win | 🧠 Can Follow | 🧠 Growth Engine | 📐 Est. Top-5 MRR | 🍏 Med Ratings |`);
+        console.log(`| :- | :- | -: | -: | :- | :- | -: | -: |`);
+        sliced.forEach((row, i) => {
+          const o = row.official_apple_raw;
+          const a = row.ai_inference;
+          const m = row.model_estimate;
+          console.log(
+            `| ${i + 1} | ${o.keyword} | ${o.asa_search_popularity_1to100 ?? "-"} | ${a.opportunity_score.toFixed(1)} | ${a.replicability_grade} (${a.replicability_score}) | ${a.dominant_growth_engine?.label || "-"} ~${a.dominant_growth_engine?.pct || 0}% | ${formatCompactUsd(m.top5_mrr_low_usd)}-${formatCompactUsd(m.top5_mrr_high_usd)} | ${o.median_rating_count} |`
+          );
+        });
+      } else {
+        console.log(
+          JSON.stringify(
+            {
+              data_provenance_contract: PROVENANCE_CONTRACT,
+              total_matched: out.count,
+              returned: sliced.length,
+              items: sliced,
+            },
+            null,
+            2
+          )
+        );
+      }
+      return;
+    }
+
+    if (cmd === "inspect") {
+      const kw = rest.join(" ").trim() || String(flags.keyword || "").trim();
+      if (!kw) throw new Error("Usage: shipfast inspect <keyword>");
+      const detail = await getOpportunityDetailData(env, kw, country);
+      if (!detail) throw new Error(`Track not found: ${kw}`);
+      const painClusters = clusterPainReviews(detail.all_pain_quotes || []);
+      const thesis = buildVentureThesis(detail, detail.market_estimate);
+
+      const shaped = {
+        data_provenance_contract: PROVENANCE_CONTRACT,
+        official_apple_raw: {
+          keyword: detail.keyword,
+          category: detail.category,
+          asa_search_popularity_1to100: detail.asa_popularity ?? null,
+          asa_rank_in_genre: detail.asa_rank_in_genre ?? null,
+          asa_genre: detail.asa_genre ?? null,
+          median_rating_count: detail.median_rating_count,
+          clone_90d_count: detail.clone_stampede_count,
+          search_hints: detail.search_hints,
+          top_competitors_official: (detail.competitors || []).slice(0, 5).map((c) => ({
+            rank: c.rank,
+            app_id: c.app_id,
+            name: c.name,
+            subtitle: c.subtitle,
+            seller_name: c.seller_name,
+            studio_app_count: c.artist_app_count_in_db,
+            rating: c.rating,
+            rating_count: c.rating_count,
+            age_days: c.age_days,
+            days_since_update: c.days_since_update,
+            iap_tiers: c.iap_tiers,
+            missing_tier1_locales: c.missing_tier1_locales,
+          })),
+        },
+        ai_inference: {
+          opportunity_score: detail.opportunity_score,
+          score_breakdown: detail.score_breakdown,
+          replicability: detail.replicability,
+          competitors_growth_attribution: (detail.competitors || []).slice(0, 5).map((c) => ({
+            app_id: c.app_id,
+            name: c.name,
+            growth_attribution: c.growth_attribution,
+          })),
+          pain_clusters: painClusters,
+        },
+        model_estimate: {
+          market_estimate: detail.market_estimate,
+          venture_unit_economics: thesis.unit_economics,
+          recommended_paywall: thesis.paywall,
+          scenarios_12m: thesis.scenarios,
+        },
+      };
+
+      if (asMd) {
+        console.log(detail.cursor_context_markdown);
+      } else {
+        console.log(JSON.stringify(shaped, null, 2));
+      }
+      return;
+    }
+
+    if (cmd === "blueprint") {
+      const kw = rest.join(" ").trim() || String(flags.keyword || "").trim();
+      if (!kw) throw new Error("Usage: shipfast blueprint <keyword> [--out-dir DIR]");
+      const detail = await getOpportunityDetailData(env, kw, country);
+      if (!detail) throw new Error(`Track not found: ${kw}`);
+      const painClusters = clusterPainReviews(detail.all_pain_quotes || []);
+      const thesis = buildVentureThesis(detail, detail.market_estimate);
+      const bp = buildExecutionBlueprint(detail, thesis, painClusters);
+
+      if (flags["out-dir"]) {
+        const outDir = path.resolve(String(flags["out-dir"]));
+        fs.mkdirSync(outDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(outDir, "Configuration.storekit"),
+          JSON.stringify(bp.storekit_config, null, 2)
+        );
+        fs.writeFileSync(
+          path.join(outDir, "aso-6-locales.json"),
+          JSON.stringify(bp.aso_locales, null, 2)
+        );
+        fs.writeFileSync(
+          path.join(outDir, "asa-campaigns.json"),
+          JSON.stringify(bp.asa_campaigns, null, 2)
+        );
+        fs.writeFileSync(
+          path.join(outDir, "CURSOR_SPEC.md"),
+          detail.cursor_context_markdown || ""
+        );
+      }
+      console.log(
+        JSON.stringify(
+          {
+            provenance: "ai_inference_and_model_bid_estimates",
+            keyword: detail.keyword,
+            written_to_dir: flags["out-dir"] ? path.resolve(String(flags["out-dir"])) : null,
+            ...bp,
+          },
+          null,
+          2
+        )
+      );
+      return;
+    }
+
+    if (cmd === "acquisitions") {
+      const limit = Math.max(1, Math.min(100, Number(flags.limit || 15)));
+      const acq = await getAcquisitionTargetsData(env, {
+        country,
+        strategy: flags.strategy || "all",
+        category: flags.category || "ALL",
+        q: flags.q || "",
+        limit,
+      });
+      if (asMd) {
+        console.log(`| 🍏 App | 🍏 Rating (Count) | 🍏 Stale Days | 🧠 Playbook | 📐 Est. Net ARR | 📐 Buyout Range | 📐 Max CPT |`);
+        console.log(`| :- | -: | -: | :- | -: | -: | -: |`);
+        for (const x of acq.items) {
+          const e = x.ma_economics || {};
+          console.log(
+            `| ${x.name} | ${Number(x.rating || 0).toFixed(2)}★ (${formatCompactCount(x.rating_count)}) | ${x.days_since_update}d | ${x.primary_playbook} (${x.deal_score}) | ${formatCompactUsd(e.est_net_arr_usd)} | ${formatCompactUsd(e.distressed_buyout_low_usd)}-${formatCompactUsd(e.distressed_buyout_high_usd)} | $${e.asa_conquest_max_cpt_usd} |`
+          );
+        }
+      } else {
+        console.log(
+          JSON.stringify(
+            { data_provenance_contract: PROVENANCE_CONTRACT, ...acq },
+            null,
+            2
+          )
+        );
+      }
+      return;
+    }
+
+    if (cmd === "movers") {
+      const out = await getMoversAndShakersData(env, {
+        country,
+        days: Number(flags.days || 30),
+        alert_type: flags.alert || "ALL",
+        limit: Number(flags.limit || 15),
+      });
+      console.log(JSON.stringify({ data_provenance_contract: PROVENANCE_CONTRACT, ...out }, null, 2));
+      return;
+    }
+
+    if (cmd === "history") {
+      const appId = rest[0] || String(flags.app || "");
+      if (!appId) throw new Error("Usage: shipfast history <app_id> [--days 30]");
+      const out = await getAppTrajectoryDetail(env, appId, {
+        country,
+        days: Number(flags.days || 30),
+      });
+      console.log(JSON.stringify({ data_provenance_contract: PROVENANCE_CONTRACT, ...out }, null, 2));
+      return;
+    }
+
+    if (cmd === "portfolio") {
+      const opps = await getOpportunitiesData(env, { country, stage: "DONE" });
+      let picked = [];
+      if (flags.keywords) {
+        const kwSet = new Set(
+          String(flags.keywords)
+            .split(",")
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean)
+        );
+        picked = opps.items.filter((it) => kwSet.has(it.keyword.toLowerCase()));
+      } else {
+        picked = selectOptimalVentureBasket(opps.items, Number(flags.auto || 5));
+      }
+      const sim = simulateVenturePortfolio(picked, {
+        horizonMonths: Number(flags.months || 12),
+        rdCostPerApp: Number(flags["rd-cost"] || 3500),
+        monthlyAsaPerApp: Number(flags["asa-monthly"] || 600),
+        targetCapturePct: Number(flags.capture || 10),
+        exitMultiple: Number(flags["exit-mult"] || 4.0),
+      });
+      if (asMd) {
+        console.log(buildPortfolioIcDeckMarkdown(sim));
+      } else {
+        console.log(
+          JSON.stringify(
+            {
+              provenance: "model_estimate_simulation",
+              selected_keywords: picked.map((p) => p.keyword),
+              simulation: sim,
+            },
+            null,
+            2
+          )
+        );
+      }
+      return;
+    }
+
+    throw new Error(`Unknown command '${cmd}'. Run 'npm run shipfast -- help'.`);
+  } finally {
+    db.close();
+  }
+}
+
+main().catch((err) => {
+  console.error(JSON.stringify({ ok: false, error: err?.message || String(err) }));
+  process.exit(1);
+});

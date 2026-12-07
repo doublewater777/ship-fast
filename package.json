@@ -19,6 +19,7 @@
     "radar:backfill:l5": "python3 scripts/backfill_l5_top5.py",
     "radar:snapshot": "python3 scripts/refresh_snapshots.py",
     "radar:asa": "node scripts/sync_asa_popularity.mjs",
+    "shipfast": "node scripts/shipfast_cli.mjs",
     "cf:deploy": "vite build && npx wrangler deploy",
     "test": "python3 scripts/test_scanner_resume.py && python3 scripts/test_web_dashboard.py && node --test scripts/test_cloudflare_worker.mjs"
   },

@@ -173,10 +173,12 @@ async function main() {
   ensureSqliteColumns(db);
   const env = { DEFAULT_COUNTRY: country, DB: wrapSqliteAsD1(db) };
 
+  const verbose = args.includes("--verbose");
   const summary = await syncOfficialAsaPopularityToD1(env, creds, {
     country,
     genres: ASA_CONSUMER_GENRES,
     fetchSuggestionsForSeeds: true,
+    verbose,
   });
   db.close();
   console.log("✅ Local radar.sqlite updated with Official Apple Ads Search Popularity:");

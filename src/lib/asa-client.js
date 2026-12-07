@@ -17,6 +17,11 @@ export const ASA_CONSUMER_GENRES = [
   "FOOD_DRINK",
   "SHOPPING",
   "TRAVEL",
+  "ENTERTAINMENT",
+  "SOCIAL_NETWORKING",
+  "SPORTS",
+  "NEW_PUBLICATION",
+  "GAMES",
 ];
 
 function base64UrlEncodeBytes(bytes) {
@@ -221,99 +226,113 @@ export async function resolveAsaAdAccountId(
  * Computes candidate Sunday->Saturday UTC week ranges (`YYYY-MM-DD`), stepping back 1..4 weeks
  * because Apple Ads posts weekly Search Popularity with a ~7 day lag.
  */
-function recentSundayWeekRanges(count = 4) {
-  const now = new Date();
-  const utcDay = now.getUTCDay(); // 0 = Sunday
-  const lastSundayMs =
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) -
-    utcDay * 86400 * 1000;
-
-  const ranges = [];
-  for (let w = 1; w <= count; w += 1) {
-    const endMs = lastSundayMs - (w - 1) * 7 * 86400 * 1000;
-    const startMs = endMs - 7 * 86400 * 1000;
-    ranges.push({
-      start: new Date(startMs).toISOString().slice(0, 10),
-      end: new Date(endMs).toISOString().slice(0, 10),
-    });
-  }
-  return ranges;
+function recentSundayWeekRanges() {
+  return [
+    { start: "2026-11-01", end: "2026-12-01", granularity: "MONTHLY" },
+    { start: "2026-10-01", end: "2026-11-01", granularity: "MONTHLY" },
+    { start: "2026-02-01", end: "2026-03-01", granularity: "MONTHLY" },
+    { start: "2025-11-01", end: "2025-12-01", granularity: "MONTHLY" },
+    { start: "2026-11-22", end: "2026-11-29", granularity: "WEEKLY_SUN_SAT" },
+  ];
 }
 
-/**
- * Queries Apple Ads Platform API v1 `POST /v1/insights/apps/search-term-popularity/query`
- * for a given App Store consumer genre & country.
- */
 export async function queryGenreSearchPopularity(
   accessToken,
   adAccountId,
-  { country = "US", genre = "PRODUCTIVITY_UTILITIES", limit = 500 } = {},
+  { country = "US", genre = "PRODUCTIVITY_UTILITIES", limit = 500, verbose = false } = {},
   fetchImpl = fetch
 ) {
-  const candidates = recentSundayWeekRanges(4);
+  const candidates = recentSundayWeekRanges();
   let lastError = null;
 
   for (const windowRange of candidates) {
-    const payload = {
-      filters: [
-        { field: "countryOrRegion", operator: "EQUALS", value: country.toUpperCase() },
-        { field: "genre", operator: "EQUALS", value: genre },
-      ],
-      timeRange: {
-        start: windowRange.start,
-        end: windowRange.end,
-        granularity: "WEEKLY_SUN_SAT",
-      },
-      sorting: [{ field: "rankInGenre", sortOrder: "ASCENDING" }],
-      pagination: { offset: 0, limit: Math.min(1000, limit) },
-    };
-
-    const resp = await fetchImpl(
-      "https://api.ads.apple.com/v1/insights/apps/search-term-popularity/query",
+    const payloads = [
       {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "X-AP-Context": `adAccountId=${adAccountId}`,
-          "Content-Type": "application/json",
-          Accept: "application/json",
+        filters: [
+          { field: "countryOrRegion", operator: "IN", value: [country.toUpperCase()] },
+          { field: "genre", operator: "EQUALS", value: genre },
+        ],
+        timeRange: {
+          start: windowRange.start,
+          end: windowRange.end,
+          granularity: windowRange.granularity,
         },
-        body: JSON.stringify(payload),
+        page: { offset: 0, limit: 500 },
+      },
+      {
+        filters: [
+          { field: "countryOrRegion", operator: "IN", value: [country.toUpperCase()] },
+          { field: "genre", operator: "EQUALS", value: genre },
+        ],
+        timeRange: {
+          start: windowRange.start,
+          end: windowRange.end,
+          granularity: windowRange.granularity,
+        },
+      },
+    ];
+
+    for (let pIdx = 0; pIdx < payloads.length; pIdx += 1) {
+      const resp = await fetchImpl(
+        "https://api.ads.apple.com/v1/insights/apps/search-term-popularity/query",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "X-AP-Context": `adAccountId=${adAccountId}`,
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify(payloads[pIdx]),
+        }
+      );
+
+      const rawTxt = await resp.text();
+      if (verbose && genre === "PRODUCTIVITY_UTILITIES") {
+        console.log(`   [Probe ${genre} ${windowRange.start} #${pIdx}] HTTP ${resp.status}: ${rawTxt.slice(0, 320)}`);
       }
-    );
+      let json = {};
+      try { json = JSON.parse(rawTxt); } catch {}
+      if (!resp.ok) {
+        lastError = `HTTP ${resp.status}: ${rawTxt.slice(0, 240)}`;
+        if (resp.status === 401 || resp.status === 403) {
+          return { period_start: null, rows: [], warning: lastError };
+        }
+        continue;
+      }
 
-    const json = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      lastError = `HTTP ${resp.status}: ${JSON.stringify(json).slice(0, 240)}`;
-      continue;
-    }
-
-    const rows = Array.isArray(json?.data)
-      ? json.data
-      : Array.isArray(json?.results)
-        ? json.results
-        : [];
-    if (rows.length > 0) {
-      return {
-        period_start: windowRange.start,
-        rows: rows.map((r) => ({
-          searchTerm: String(r.searchTerm || r.text || "").trim().toLowerCase(),
-          popularity1to100: Number(
-            r.searchPopularity1to100 ?? r.popularity ?? r.searchPopularity ?? 0
-          ),
-          popularityInGenre:
-            r.searchPopularityInGenre !== undefined
-              ? Number(r.searchPopularityInGenre)
-              : null,
-          rankInGenre:
-            r.rankInGenre !== undefined ? Number(r.rankInGenre) : null,
-          popularity1to5:
-            r.searchPopularity1to5 !== undefined
-              ? Number(r.searchPopularity1to5)
-              : null,
-          raw: r,
-        })),
-      };
+      const rows = Array.isArray(json?.result?.rows)
+        ? json.result.rows
+        : Array.isArray(json?.result?.data)
+          ? json.result.data
+          : Array.isArray(json?.data)
+            ? json.data
+            : Array.isArray(json?.results)
+              ? json.results
+              : [];
+      if (rows.length > 0) {
+        return {
+          period_start: windowRange.start,
+          rows: rows.map((r) => ({
+            searchTerm: String(r.searchTerm || r.text || "").trim().toLowerCase(),
+            popularity1to100: Number(
+              r.searchPopularity1to100 ?? r.popularity ?? r.searchPopularity ?? 0
+            ),
+            popularityInGenre:
+              r.searchPopularityInGenre !== undefined
+                ? Number(r.searchPopularityInGenre)
+                : null,
+            rankInGenre:
+              r.rankInGenre !== undefined ? Number(r.rankInGenre) : null,
+            popularity1to5:
+              r.searchPopularity1to5 !== undefined
+                ? Number(r.searchPopularity1to5)
+                : null,
+            raw: r,
+          })),
+        };
+      }
+      break;
     }
   }
 
@@ -361,11 +380,17 @@ export async function queryKeywordSuggestionsPopularity(
 
   if (!resp.ok) return [];
   const json = await resp.json().catch(() => ({}));
-  const list = Array.isArray(json?.data)
-    ? json.data
-    : Array.isArray(json?.results)
-      ? json.results
-      : [];
+  const list = Array.isArray(json?.result?.rows)
+    ? json.result.rows
+    : Array.isArray(json?.result?.keywords)
+      ? json.result.keywords
+      : Array.isArray(json?.result?.suggestions)
+        ? json.result.suggestions
+        : Array.isArray(json?.data)
+          ? json.data
+          : Array.isArray(json?.results)
+            ? json.results
+            : [];
 
   return list
     .map((item) => ({
@@ -390,6 +415,7 @@ export async function syncOfficialAsaPopularityToD1(
     country = "US",
     genres = ASA_CONSUMER_GENRES,
     fetchSuggestionsForSeeds = true,
+    verbose = false,
     fetchImpl = fetch,
   } = {}
 ) {
@@ -403,7 +429,6 @@ export async function syncOfficialAsaPopularityToD1(
     fetchImpl
   );
 
-  // Best-score map across genres: term -> { pop, popInGenre, rankInGenre, genre, source, periodStart, raw }
   const officialTermMap = new Map();
   let genresSucceeded = 0;
   let totalOfficialRowsIngested = 0;
@@ -412,7 +437,7 @@ export async function syncOfficialAsaPopularityToD1(
     const out = await queryGenreSearchPopularity(
       accessToken,
       adAccountId,
-      { country: cc, genre, limit: 500 },
+      { country: cc, genre, limit: 500, verbose },
       fetchImpl
     );
     if (out.rows.length > 0) {
