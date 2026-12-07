@@ -362,8 +362,8 @@ def main() -> int:
                         me = it.get("market_estimate") or {}
                         print(
                             f"  {it['keyword']:24s} | SP {it.get('asa_popularity')} | "
-                            f"MRR ${me.get('mrr_low', 0):,}-${me.get('mrr_high', 0):,} "
-                            f"(mid=${me.get('mrr_mid', 0):,}, monetized={me.get('monetized_apps', 0)}/5)",
+                            f"TotalRev ${me.get('total_monthly_revenue_low', 0):,}-${me.get('total_monthly_revenue_high', 0):,} "
+                            f"(mid=${me.get('total_monthly_revenue_mid', 0):,}, sub_mrr=${me.get('subscription_mrr_mid', 0):,}, monetized={me.get('monetized_apps', 0)}/5)",
                             flush=True,
                         )
             except Exception as exc:  # noqa: BLE001

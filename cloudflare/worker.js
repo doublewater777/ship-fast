@@ -71,7 +71,12 @@ export default {
             category: sp.get("category") || "ALL",
             signal_type: sp.get("signal_type") || "ALL",
             min_score: Number(sp.get("min_score") || 0),
-            min_mrr: Number(sp.get("min_mrr") || 0),
+            min_monthly_revenue: Number(
+              sp.get("min_monthly_revenue") ?? sp.get("min_mrr") ?? 0
+            ),
+            min_subscription_mrr: Number(
+              sp.get("min_subscription_mrr") || 0
+            ),
             crowding: sp.get("crowding") || "all",
             replicability: sp.get("replicability") || "ALL",
             stage: sp.get("stage") || "SCANNED",

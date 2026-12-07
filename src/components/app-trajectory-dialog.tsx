@@ -586,19 +586,21 @@ export function AppTrajectoryDialog({
 
           <div className="rounded-lg border border-border bg-muted/25 p-3">
             <div className="text-[11px] text-muted-foreground">
-              竞品估算月流水 (MRR)
+              竞品估算总月收入
             </div>
             <div className="mt-0.5 font-mono text-base font-bold tabular-nums">
-              {revEst && revEst.mrr_mid > 0
-                ? `${formatCompactUsd(revEst.mrr_low)}–${formatCompactUsd(revEst.mrr_high)}`
+              {revEst && revEst.total_monthly_revenue_mid > 0
+                ? `${formatCompactUsd(revEst.total_monthly_revenue_low)}–${formatCompactUsd(revEst.total_monthly_revenue_high)}`
                 : revEst?.monthly_downloads_mid > 0
                   ? `${formatCompactCount(revEst.monthly_downloads_mid)} 下载/月`
                   : "待抓内购定价"}
             </div>
             <div className="text-[10.5px] text-muted-foreground tabular-nums">
-              {app?.current_version_rating
-                ? `当前版评分 ${app.current_version_rating}★`
-                : `上线 ${app?.age_days ?? "-"} 天`}
+              {revEst && revEst.total_monthly_revenue_mid > 0
+                ? `订阅 MRR ${formatCompactUsd(revEst.subscription_mrr_mid || 0)} · 买断 ${formatCompactUsd(revEst.onetime_monthly_revenue_mid || 0)}`
+                : app?.current_version_rating
+                  ? `当前版评分 ${app.current_version_rating}★`
+                  : `上线 ${app?.age_days ?? "-"} 天`}
             </div>
           </div>
         </div>

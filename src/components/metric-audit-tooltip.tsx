@@ -420,24 +420,24 @@ export function buildMrrAudit(item: any): MetricAuditSpec {
   const kw = String(item?.keyword || "");
 
   return {
-    title: `Top-5 估算月流水 ${formatCompactUsd(m.mrr_low)}–${formatCompactUsd(m.mrr_high)}/月`,
+    title: `Top-5 估算总月收入 ${formatCompactUsd(m.total_monthly_revenue_low)}–${formatCompactUsd(m.total_monthly_revenue_high)}/月`,
     tier: "estimated",
     confidence: conf,
     confidenceReason:
       conf === "high"
-        ? `Top-5 中有 ${l5Count}/5 款已实测 Apple L5 内购/买断价，结合评论增速测算，确信度较高（区间 ±38%）。`
+        ? `Top-5 中有 ${l5Count}/5 款已实测 Apple L5 内购/买断价，结合评论增速与分周期 Cohort 测算，确信度较高（区间 ±38%）。`
         : conf === "medium"
           ? `Top-5 中 ${l5Count} 款为实测内购价、${benchCount} 款回退类目基准价（区间 ±50%），建议点进详情页用滑块做敏感性检验。`
           : `当前 Top-5 尚未抓全 L5 内购明细或以免费/广告为主，数值仅作下限参考。`,
-    source: "Apple L3 评分数 + L4 30天评论增速 + L2 分类榜 + L5 MZStore IAP → revenue-estimator.js (v1.1 校准版)",
+    source: "Apple L3 评分数 + L4 30天评论增速 + L2 分类榜 + L5 MZStore IAP → revenue-estimator.js (v1.3 分周期 Cohort 版)",
     capturedAt: item?.updated_at || null,
     formula:
-      "美区月下载(L4×250占65% + L3/月×55×断更衰减占35%) × 转化3.0% × 等效月价 × 在网续费8.0x（见 /how-it-works 校准表）",
+      "总月收入 = 订阅 MRR(年0.60×10.5x + 月0.25×3.8x + 周0.15×1.8x) + 一次性买断月销(1.0x)，严格分离订阅与买断",
     inputs: [
       { label: "Top-5 L5 实测定价覆盖", value: `${l5Count} / ${top5.length || 5} 款` },
-      { label: "类目基准回退 / 免费未验", value: `${benchCount} 基准 · ${Math.max(0, (top5.length || 5) - l5Count - benchCount)} 免费/待抓` },
       { label: "Top-5 估算月下载区间", value: `${formatCompactCount(m.monthly_downloads_low)}–${formatCompactCount(m.monthly_downloads_high)}` },
-      { label: "中位月流水 (Mid MRR)", value: `${formatCompactUsd(m.mrr_mid)}/月` },
+      { label: "中位总月收入 (Total Monthly)", value: `${formatCompactUsd(m.total_monthly_revenue_mid)}/月` },
+      { label: "其中纯订阅 MRR / 一次性买断", value: `${formatCompactUsd(m.subscription_mrr_mid || 0)} / ${formatCompactUsd(m.onetime_monthly_revenue_mid || 0)}` },
     ],
     caveat:
       "Apple 永不公开竞品真实流水；不含 AdMob 广告与站外 Web 订阅收入；激进好评弹窗 App 会偏高估。",
@@ -582,7 +582,7 @@ export function buildCompetitorMrrAudit(
   };
 
   return {
-    title: `${comp?.name || "竞品"} · 估算月流水 ${formatCompactUsd(est?.mrr_low)}–${formatCompactUsd(est?.mrr_high)}`,
+    title: `${comp?.name || "竞品"} · 估算总月收入 ${formatCompactUsd(est?.total_monthly_revenue_low)}–${formatCompactUsd(est?.total_monthly_revenue_high)}`,
     tier: "estimated",
     confidence: conf,
     confidenceReason:
@@ -594,11 +594,11 @@ export function buildCompetitorMrrAudit(
     source: `使用信号：${(est?.signals_used || []).join(" + ") || "L3 基础元数据"}`,
     capturedAt: comp?.updated_at || comp?.web_fetched_at || null,
     formula:
-      "美区月下载 × 转化率(3.0%) × 等效月价 × 在网续费乘数(8.0x)（可在页面上方模拟器自由改假设）",
+      "总月收入 = 订阅 MRR(分周期独立留存乘数) + 一次性买断月销(1.0x)（可在页面上方模拟器自由改假设）",
     inputs: [
       { label: "估算月下载区间", value: `${formatCompactCount(est?.monthly_downloads_low)}–${formatCompactCount(est?.monthly_downloads_high)}` },
       { label: "定价来源", value: priceSourceLabel[est?.price_source] || String(est?.price_source || "—") },
-      { label: "等效月单价", value: est?.effective_monthly_price_usd ? `$${est.effective_monthly_price_usd}/月` : "$0" },
+      { label: "纯订阅 MRR / 一次性月销", value: `${formatCompactUsd(est?.subscription_mrr_mid || 0)} / ${formatCompactUsd(est?.onetime_monthly_revenue_mid || 0)}` },
       { label: "实测总评分 / 上架天数", value: `${formatCompactCount(comp?.rating_count || 0)} 评 · ${comp?.age_days ?? "—"} 天` },
     ],
     caveat: "不含广告收入与 Web 端收费；点击下方官方链接可直查 Apple 原始接口与 Meta 官方在投广告库。",
@@ -666,7 +666,7 @@ export function buildAcquisitionAudit(item: any, country = "US"): MetricAuditSpe
     inputs: [
       { label: "实测断更天数 (L3)", value: `${item?.days_since_update ?? "—"} 天` },
       { label: "实测星级 / 评分数 (L3)", value: `${item?.rating ? Number(item.rating).toFixed(2) : "—"}★ (${formatCompactCount(item?.rating_count || 0)})` },
-      { label: "估算月流水 MRR", value: `${formatCompactUsd(rev.mrr_mid)}/月` },
+      { label: "估算总月收入 (含订阅+买断)", value: `${formatCompactUsd(rev.total_monthly_revenue_mid)}/月 (订 ${formatCompactUsd(rev.subscription_mrr_mid || 0)})` },
       { label: "定价数据来源", value: String(rev.price_source || "—") },
     ],
     caveat: "实际 Micro-PE 成交价取决于真实 App Store Connect 续费留存曲线与卖家意愿，本估值仅用于筛选建联清单。",

@@ -206,10 +206,25 @@ def export_bundle(
             "r2_lookup_key", "r2_chart_key", "r2_web_key",
             "deep_fetched_at", "web_fetched_at", "updated_at",
         ]
-        limit_sql = f" LIMIT {int(max_apps)}" if max_apps else ""
-        app_rows = conn.execute(
-            f"SELECT * FROM apps ORDER BY rating_count DESC{limit_sql}"
-        ).fetchall()
+        if max_apps:
+            app_rows = conn.execute(
+                f"""
+                SELECT a.* FROM apps a
+                ORDER BY CASE WHEN EXISTS (
+                    SELECT 1 FROM keyword_app_rankings r
+                    JOIN keyword_tasks t ON t.keyword = r.keyword AND t.country = r.country
+                    WHERE r.app_id = a.app_id AND r.country = a.country
+                      AND t.stage = 'DONE' AND t.opportunity_score >= 85 AND r.search_rank <= 5
+                ) THEN 0 ELSE 1 END ASC,
+                CASE WHEN a.iap_tiers_json IS NOT NULL AND a.iap_tiers_json != '[]' THEN 0 ELSE 1 END ASC,
+                a.rating_count DESC
+                LIMIT {int(max_apps)}
+                """
+            ).fetchall()
+        else:
+            app_rows = conn.execute(
+                "SELECT * FROM apps ORDER BY rating_count DESC"
+            ).fetchall()
 
         apps_gz_path = os.path.join(r2_arc_dir, "apple_apps_full_lossless.jsonl.gz")
         with gzip.open(apps_gz_path, "wt", encoding="utf-8") as gz_apps:
@@ -303,8 +318,13 @@ def export_bundle(
                 "asa_popularity", "headline", "detail_json",
                 "metric_before", "metric_after", "delta_value", "detected_at",
             ]
+        exported_app_ids = (
+            {str(r["app_id"]) for r in app_rows} if max_apps else None
+        )
         for tbl, cols in direct_tables.items():
             t_rows = conn.execute(f"SELECT {', '.join(cols)} FROM {tbl}").fetchall()
+            if exported_app_ids is not None and "app_id" in cols:
+                t_rows = [r for r in t_rows if str(r["app_id"]) in exported_app_ids]
             for r in t_rows:
                 vals = ", ".join(_sql_lit(r[c]) for c in cols)
                 writer.add(

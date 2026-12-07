@@ -225,13 +225,14 @@ export const SCORING_FORMULAS = {
   },
   revenue_model: {
     id: "revenue-model",
-    title: "分周期 Cohort 订阅 MRR 与买断月销分离模型（v1.2）",
+    title: "分周期 Cohort 订阅 MRR 与一次性月收入分离模型（v1.3）",
     tier: "estimated",
     confidence: "medium",
     codeRef: "src/lib/revenue-estimator.js::estimateAppRevenue",
     formula:
-      "严格拆分为 ① 订阅 MRR = Σ(月下载 × 3.0%转化 × 周期占比 × 周期月均价 × 周期独立留存乘数) 与 ② 一次性买断月销 = 月下载 × 3.0%转化 × 买断价 × 1.0x（买断绝不计入订阅 MRR）",
+      "total_monthly_revenue_mid = subscription_mrr_mid + onetime_monthly_revenue_mid，其中 ① subscription_mrr_mid = Σ(月下载 × 3.0%转化 × 周期占比 × 周期月均价 × 周期独立留存乘数)，② onetime_monthly_revenue_mid = 月下载 × 3.0%转化 × 买断价 × 1.0x（已移除旧含歧义字段 mrr_mid）",
     assumptions: [
+      "IAP 采集与估算双向一致规则：仅含明确时间周期词（weekly/monthly/annual/6months/p1m 等，剔除 7 Days Trial 等免费试用后缀及 compressor/product/buy_premium 等非周期词干扰）的档位计入订阅；去广告（Remove Ads / noads）、消耗包（Minutes / Credits / Pack）与终身买断（Lifetime / Unlock）统一归入一次性买断",
       "分周期独立留存与占比（避免双档位中位数偏斜与周付高估）：年订占权 0.60 × 10.5x 留存、月订 0.25 × 3.8x、周订 0.15 × 1.8x（平均留存约 7.8 周，绝不按 8 个月算）、买断 1.0x 独立归入 onetime_monthly_revenue_mid",
       "评下载比：1 条文字评论 ≈ 250 次下载（0.4% 留评率）；1 个星级评分 ≈ 55 次下载（~1.8% 评分率）；仅对断更 ≥180 天的废弃包乘 0.55–0.78 衰减（不误伤持续增长的活跃老品）",
       "等效定价优先级：① L5 实测 IAP 分周期 Cohort → ② L3 付费买断价 → ③ 仅含 IAP 徽章时回退品类基准（标中/低确信度）→ ④ 无内购记 $0",

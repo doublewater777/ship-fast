@@ -323,7 +323,7 @@ export function buildInvestorMemoMarkdown(detail, liveMarket, thesis, painCluste
       : null,
     rep ? `- **Growth Attribution Truth ([🧠AI推演])**: ${rep.how_they_grew_summary}` : null,
     rep ? `- **Recommended Entry Playbook ([🧠AI推演])**: ${rep.follow_playbook}` : null,
-    `- **Existing Top-5 Market Size ([📐模型估算])**: **${formatCompactCount(liveMarket?.monthly_downloads_low)}–${formatCompactCount(liveMarket?.monthly_downloads_high)} downloads/mo** | **${formatCompactUsd(liveMarket?.mrr_low)}–${formatCompactUsd(liveMarket?.mrr_high)} MRR** (~${formatCompactUsd((liveMarket?.mrr_mid || 0) * 12)} ARR)`,
+    `- **Existing Top-5 Market Size ([📐模型估算])**: **${formatCompactCount(liveMarket?.monthly_downloads_low)}–${formatCompactCount(liveMarket?.monthly_downloads_high)} downloads/mo** | **${formatCompactUsd(liveMarket?.total_monthly_revenue_low)}–${formatCompactUsd(liveMarket?.total_monthly_revenue_high)} Total Monthly Revenue** (Subscription MRR ${formatCompactUsd(liveMarket?.subscription_mrr_mid || 0)} + One-Time ${formatCompactUsd(liveMarket?.onetime_monthly_revenue_mid || 0)} · ~${formatCompactUsd((liveMarket?.total_monthly_revenue_mid || 0) * 12)} Annualized)`,
     `- **Competitive Moat Fragility ([🍏官方实测])**: Median Top-20 review count is \`${detail?.median_rating_count || 0}\`; 90-day clone count is \`${detail?.clone_stampede_count || 0}\`; \`${detail?.pain_target_count || 0}\` incumbents exhibit <4.0★ ratings or >9-month update stagnation.`,
     "",
     "## 2. Quantified Incumbent Failure Taxonomy ([🧠AI聚类] 基于 [🍏官方实测] 1–2★ 差评)",
@@ -377,9 +377,11 @@ export function buildOpportunitiesCsv(items = []) {
     "AI_Dominant_Growth_Engine",
     "AI_Follow_Playbook",
     "AI_Signals",
-    "ModelEst_Top5_MRR_Low_USD",
-    "ModelEst_Top5_MRR_Mid_USD",
-    "ModelEst_Top5_MRR_High_USD",
+    "ModelEst_Top5_Total_Monthly_Revenue_Low_USD",
+    "ModelEst_Top5_Total_Monthly_Revenue_Mid_USD",
+    "ModelEst_Top5_Total_Monthly_Revenue_High_USD",
+    "ModelEst_Top5_Subscription_MRR_Mid_USD",
+    "ModelEst_Top5_Onetime_Monthly_Mid_USD",
     "ModelEst_Top5_Monthly_Downloads_Mid",
     "Official_Median_Rating_Count",
     "Official_Pain_Target_Apps",
@@ -413,9 +415,11 @@ export function buildOpportunitiesCsv(items = []) {
       rep.dominant_engine ? `${rep.dominant_engine.shortLabel}(${rep.dominant_engine.pct}%)` : "",
       rep.follow_playbook || "",
       (it.signal_types || []).join("|"),
-      it.market_estimate?.mrr_low || 0,
-      it.market_estimate?.mrr_mid || 0,
-      it.market_estimate?.mrr_high || 0,
+      it.market_estimate?.total_monthly_revenue_low || 0,
+      it.market_estimate?.total_monthly_revenue_mid || 0,
+      it.market_estimate?.total_monthly_revenue_high || 0,
+      it.market_estimate?.subscription_mrr_mid || 0,
+      it.market_estimate?.onetime_monthly_revenue_mid || 0,
       it.market_estimate?.monthly_downloads_mid || 0,
       it.median_rating_count || 0,
       it.pain_target_count || 0,
@@ -747,13 +751,13 @@ export function selectOptimalVentureBasket(items = [], maxCount = 5) {
     .map((it) => {
       const score = Number(it.opportunity_score || 0);
       const repScore = Number(it.replicability?.score || 65);
-      const mrrMid = Number(it.market_estimate?.mrr_mid || 0);
+      const totalRevMid = Number(it.market_estimate?.total_monthly_revenue_mid || 0);
       const clones = Number(it.clone_stampede_count || 0);
       const localeBonus = (it.missing_locales_hint || []).length * 2.5;
       const riskAdjustedAlpha =
         score * 0.45 +
         repScore * 0.35 +
-        Math.min(35, Math.log10(mrrMid + 100) * 7.0) +
+        Math.min(35, Math.log10(totalRevMid + 100) * 7.0) +
         localeBonus -
         clones * 4.5;
       return { item: it, alpha: riskAdjustedAlpha };
@@ -824,10 +828,10 @@ export function simulateVenturePortfolio(selectedItems = [], params = {}) {
 
   const trackModels = selectedItems.map((it, idx) => {
     const top5Dl = Math.max(1800, Number(it.market_estimate?.monthly_downloads_mid || 3200));
-    const top5Mrr = Number(it.market_estimate?.mrr_mid || 0);
+    const top5Rev = Number(it.market_estimate?.total_monthly_revenue_mid || 0);
     const estPriceMonthly =
-      top5Mrr > 0 && top5Dl > 0
-        ? Math.max(4.49, Math.min(12.99, (top5Mrr / (top5Dl * 0.055)) || 5.99))
+      top5Rev > 0 && top5Dl > 0
+        ? Math.max(4.49, Math.min(12.99, (top5Rev / (top5Dl * 0.055)) || 5.99))
         : 5.99;
     const estCpt = Number(Math.max(0.55, Math.min(2.6, estPriceMonthly * 0.21)).toFixed(2));
     const launchMonth = Math.min(horizonMonths - 1, Math.floor(idx / 2) + 1);

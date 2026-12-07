@@ -46,6 +46,7 @@ if REPO_ROOT not in sys.path:
 from radar.db import RadarDB, utc_now_iso  # noqa: E402
 from radar.sources import (  # noqa: E402
     TARGET_GENRES,
+    _enrich_iap_tier,
     fetch_category_chart,
     fetch_single_app_ssr,
     lookup_apps,
@@ -76,51 +77,59 @@ def compute_iap_metrics(
         except json.JSONDecodeError:
             tiers = []
 
-    monthly_vals: List[float] = []
+    sub_monthly_vals: List[float] = []
+    onetime_vals: List[float] = []
     raw_sub_prices: List[float] = []
     canon_pairs: List[str] = []
 
     for t in tiers:
         title = str(t.get("title") or "").strip()
         price_str = str(t.get("price") or "").strip()
+        sku = str(t.get("sku") or "").strip()
         if title and price_str:
             canon_pairs.append(f"{title}:{price_str}")
-        p_num = t.get("price_num")
-        if p_num is None:
-            m = re.search(r"(\d+(?:\.\d{1,2})?)", price_str.replace(",", ""))
-            p_num = float(m.group(1)) if m else None
+        classified = _enrich_iap_tier(
+            title,
+            price_str,
+            sku=sku,
+            period_hint=str(t.get("period") or "") or None,
+            is_sub_hint=t.get("is_subscription") if isinstance(t.get("is_subscription"), bool) else None,
+        )
+        p_num = t.get("price_num") if t.get("price_num") is not None else classified.get("price_num")
         if not p_num or float(p_num) <= 0:
             continue
         usd = float(p_num)
-        period = str(t.get("period") or "").upper()
-        t_low = title.lower()
-        is_sub = bool(t.get("is_subscription"))
+        period = str(classified.get("period") or "one_time").upper()
+        is_sub = bool(classified.get("is_subscription"))
 
-        if period == "P1W" or any(w in t_low for w in ("week", "weekly", "7-day")):
-            monthly_vals.append(round(usd * 4.33, 2))
+        if is_sub and period == "P1W":
+            sub_monthly_vals.append(round(usd * 4.33, 2))
             raw_sub_prices.append(usd)
-        elif period == "P1Y" or any(w in t_low for w in ("year", "yearly", "annual", "12 month")):
-            monthly_vals.append(round(usd / 12.0, 2))
+        elif is_sub and period == "P1Y":
+            sub_monthly_vals.append(round(usd / 12.0, 2))
             raw_sub_prices.append(usd)
-        elif period == "P6M":
-            monthly_vals.append(round(usd / 6.0, 2))
+        elif is_sub and period == "P6M":
+            sub_monthly_vals.append(round(usd / 6.0, 2))
             raw_sub_prices.append(usd)
-        elif period == "P3M" or "quarter" in t_low:
-            monthly_vals.append(round(usd / 3.0, 2))
+        elif is_sub and period == "P3M":
+            sub_monthly_vals.append(round(usd / 3.0, 2))
             raw_sub_prices.append(usd)
-        elif period == "P1M" or "month" in t_low or is_sub:
-            monthly_vals.append(round(usd, 2))
+        elif is_sub:
+            sub_monthly_vals.append(round(usd, 2))
             raw_sub_prices.append(usd)
         else:
-            monthly_vals.append(round(max(usd / 12.0, 0.99), 2))
+            onetime_vals.append(round(usd, 2))
 
     canon_pairs.sort()
     fp_src = f"upfront={round(float(download_price or 0.0), 2)}|" + ";".join(canon_pairs)
     fp = hashlib.sha1(fp_src.encode("utf-8")).hexdigest()[:16] if (canon_pairs or download_price > 0) else ""
 
     eff_monthly = 0.0
-    if monthly_vals:
-        s_vals = sorted(monthly_vals)
+    if sub_monthly_vals:
+        s_vals = sorted(sub_monthly_vals)
+        eff_monthly = s_vals[len(s_vals) // 2]
+    elif onetime_vals:
+        s_vals = sorted(onetime_vals)
         eff_monthly = s_vals[len(s_vals) // 2]
     elif download_price and float(download_price) > 0:
         eff_monthly = round(float(download_price), 2)
@@ -681,6 +690,7 @@ def main() -> int:
                 record_price_snapshots_for_date(db, cc, str(earliest_snap))
 
         chart_rows_captured = 0
+        charted_ids_today = set()
         if not args.skip_charts:
             print(f"=== [P2 Step 1/5] Refreshing US Category Charts ({cc}) ===", flush=True)
             for genre_id, genre_name in TARGET_GENRES.items():
@@ -698,6 +708,8 @@ def main() -> int:
                             rank_map[aid] = int(e["rank"])
                             entry_map[aid] = e
                             stubs.append({"app_id": aid, "name": e.get("name")})
+                            if aid.isdigit():
+                                charted_ids_today.add(aid)
                     db.upsert_chart_apps(
                         stubs,
                         rank_map,
@@ -726,6 +738,25 @@ def main() -> int:
         ).fetchall()
 
         meta = {str(r["app_id"]): dict(r) for r in rows if str(r["app_id"]).isdigit()}
+        null_snap_rows = db.conn.execute(
+            """
+            SELECT s.app_id,
+                   (SELECT MIN(r.search_rank) FROM keyword_app_rankings r WHERE r.app_id = s.app_id AND r.country = s.country) AS best_srank,
+                   COALESCE(s.chart_rank, a.best_chart_rank) AS best_chart_rank,
+                   COALESCE(s.chart_type, a.best_chart_type) AS best_chart_type
+            FROM app_snapshots s
+            LEFT JOIN apps a ON a.app_id = s.app_id AND a.country = s.country
+            WHERE s.country = ? AND s.snapshot_date = ? AND s.rating_count IS NULL
+            """,
+            (cc, today_date),
+        ).fetchall()
+        for nr in null_snap_rows:
+            naid = str(nr["app_id"])
+            if naid.isdigit() and naid not in meta:
+                meta[naid] = dict(nr)
+        for caid in charted_ids_today:
+            if caid not in meta:
+                meta[caid] = {"app_id": caid, "best_srank": None, "best_chart_rank": None, "best_chart_type": None}
         ids = list(meta.keys())
         print(
             f"=== [P2 Step 2/5] Capturing Today's ({today_date}) Multi-Day Velocity Snapshots ({len(ids)} core apps) ===",

@@ -202,24 +202,30 @@ test("Cloudflare Worker + D1 + R2 + Glisse Static Assets end-to-end verification
     assert(topJson.items[0].cursor_brief_preview.includes("立项上下文"));
     assert(topJson.items[0].market_estimate, "Expected market_estimate on opportunity list item");
 
-    // 4b. Test MRR descending sort & min_mrr threshold filter
+    // 4b. Test total_monthly_revenue_mid descending sort & min_monthly_revenue filter (plus mrr_desc legacy alias)
     d1.resetCounter();
     const mrrResp = await worker.fetch(
-      new Request("http://edge.local/api/opportunities?sort=mrr_desc&min_mrr=1000"),
+      new Request("http://edge.local/api/opportunities?sort=total_revenue_desc&min_monthly_revenue=1000"),
       env,
       {}
     );
     assert.equal(mrrResp.status, 200);
     const mrrJson = await mrrResp.json();
     for (let i = 0; i < mrrJson.items.length; i += 1) {
+      assert.equal(
+        mrrJson.items[i].market_estimate.mrr_mid,
+        undefined,
+        "Ambiguous mrr_mid field must be completely removed in favor of total_monthly_revenue_mid"
+      );
       assert(
-        mrrJson.items[i].market_estimate.mrr_mid >= 1000,
-        "Expected every filtered item to meet min_mrr >= 1000"
+        mrrJson.items[i].market_estimate.total_monthly_revenue_mid >= 1000,
+        "Expected every filtered item to meet min_monthly_revenue >= 1000"
       );
       if (i > 0) {
         assert(
-          mrrJson.items[i - 1].market_estimate.mrr_mid >= mrrJson.items[i].market_estimate.mrr_mid,
-          "Expected descending mrr_mid sort order"
+          mrrJson.items[i - 1].market_estimate.total_monthly_revenue_mid >=
+            mrrJson.items[i].market_estimate.total_monthly_revenue_mid,
+          "Expected descending total_monthly_revenue_mid sort order"
         );
       }
     }
@@ -647,6 +653,31 @@ test("Cloudflare Worker + D1 + R2 + Glisse Static Assets end-to-end verification
     assert.equal(oneTimeEst.revenue_model_type, "one_time_iap");
     assert.equal(oneTimeEst.subscription_mrr_mid, 0, "Lifetime IAP must contribute $0 to subscription_mrr_mid");
     assert(oneTimeEst.onetime_monthly_revenue_mid > 0, "Lifetime IAP should be tracked in onetime_monthly_revenue_mid");
+    assert.equal(oneTimeEst.total_monthly_revenue_mid, oneTimeEst.onetime_monthly_revenue_mid);
+    assert.equal(oneTimeEst.mrr_mid, undefined, "mrr_mid must not exist on estimateAppRevenue output");
+
+    // P0-2b: Work Hours & Pay Calculator ('Remove Ads' $1.99 with SKU '...buy_premium') MUST classify as one_time, even if legacy period='P1M' leaked!
+    const workHoursEst = estimateAppRevenue({
+      app_id: "1468530190",
+      name: "Work Hours & Pay Calculator",
+      rating_count: 1456,
+      age_days: 2200,
+      download_price: 0,
+      has_iap_badge: 1,
+      iap_tiers: [
+        {
+          title: "Remove Ads",
+          price: "$1.99",
+          price_num: 1.99,
+          sku: "com.lveecode.hourstracker.buy_premium",
+          is_subscription: false,
+          period: "one_time",
+        },
+      ],
+    });
+    assert.equal(workHoursEst.has_subscription, false, "Work Hours & Pay Calculator Remove Ads must NOT be a subscription");
+    assert.equal(workHoursEst.subscription_mrr_mid, 0);
+    assert(workHoursEst.onetime_monthly_revenue_mid > 0);
 
     // P0-3: Weekly + Yearly subscription must use per-period cohort model, NOT pick weekly $21.61 as median!
     const cohortEst = estimateAppRevenue({
@@ -676,7 +707,7 @@ test("Cloudflare Worker + D1 + R2 + Glisse Static Assets end-to-end verification
         top5_missing_locale_avg: 3.0,
         clone_stampede_count: 1,
         cost_profile: "on_device",
-        market_estimate: { mrr_mid: 40000, subscription_mrr_mid: 38000 },
+        market_estimate: { total_monthly_revenue_mid: 40000, subscription_mrr_mid: 38000 },
       },
       [
         {
@@ -687,7 +718,7 @@ test("Cloudflare Worker + D1 + R2 + Glisse Static Assets end-to-end verification
           age_days: 1500,
           days_since_update: 250,
           has_iap_badge: true,
-          revenue_estimate: { has_subscription: true, price_source: "iap_tiers", mrr_mid: 15000 },
+          revenue_estimate: { has_subscription: true, price_source: "iap_tiers", total_monthly_revenue_mid: 15000 },
         },
       ]
     );
@@ -698,7 +729,7 @@ test("Cloudflare Worker + D1 + R2 + Glisse Static Assets end-to-end verification
         top5_missing_locale_avg: 3.0,
         clone_stampede_count: 1,
         cost_profile: "on_device",
-        market_estimate: { mrr_mid: 250, subscription_mrr_mid: 200 },
+        market_estimate: { total_monthly_revenue_mid: 250, subscription_mrr_mid: 200 },
       },
       [
         {
@@ -709,7 +740,7 @@ test("Cloudflare Worker + D1 + R2 + Glisse Static Assets end-to-end verification
           age_days: 1500,
           days_since_update: 250,
           has_iap_badge: true,
-          revenue_estimate: { has_subscription: true, price_source: "iap_tiers", mrr_mid: 120 },
+          revenue_estimate: { has_subscription: true, price_source: "iap_tiers", total_monthly_revenue_mid: 120 },
         },
       ]
     );
@@ -721,11 +752,21 @@ test("Cloudflare Worker + D1 + R2 + Glisse Static Assets end-to-end verification
     assert.notEqual(tinyTrack.grade, "S", "Micro-niche ($250/mo) must NOT receive S (P0 Priority) grade");
     assert(!String(bigTrack.verdict_label).includes("闭眼必跟"), "Must never output '闭眼必跟' hype wording");
 
-    // P1-2: Health & Stats must report consistent r2_bound & generated_at
+    // P1-2: Health & Stats must report consistent r2_bound, generated_at, and time_series_maturity telemetry
     const parityStats = await (await worker.fetch(new Request("http://edge.local/api/stats"), env, {})).json();
     const parityHealth = await (await worker.fetch(new Request("http://edge.local/api/health"), env, {})).json();
     assert.equal(parityStats.binding_info.r2_bound, parityHealth.bindings.r2_bound, "Stats and Health r2_bound must match");
     assert(parityStats.generated_at && parityHealth.generated_at, "Both Stats and Health must expose generated_at");
+    assert(
+      typeof strictMovJson.telemetry.multi_day_snapshot_apps === "number" &&
+        typeof strictMovJson.telemetry.multi_day_valid_rating_apps === "number" &&
+        strictMovJson.telemetry.time_series_maturity?.stage,
+      "Movers telemetry must expose multi_day_snapshot_apps, multi_day_valid_rating_apps, and time_series_maturity"
+    );
+    assert(
+      parityHealth.time_series_maturity?.stage && typeof parityHealth.d1_probe.multi_day_valid_rating_apps === "number",
+      "Health endpoint must expose time_series_maturity and multi_day_valid_rating_apps"
+    );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

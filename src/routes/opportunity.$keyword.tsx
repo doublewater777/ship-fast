@@ -690,7 +690,7 @@ function OpportunityDetailPage() {
                     <div className="w-full rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-3.5 space-y-1">
                       <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
                         <span>
-                          Top-5 现有月流水池（
+                          Top-5 估算总月收入（
                           {estParams.appleFeeMode === "gross"
                             ? "Gross 总流水"
                             : estParams.appleFeeMode === "net_15"
@@ -701,11 +701,11 @@ function OpportunityDetailPage() {
                         <ProvenanceBadge tier="estimated" />
                       </div>
                       <div className="font-mono text-lg font-bold tracking-tight text-emerald-700 dark:text-emerald-300 tabular-nums">
-                        {formatCompactUsd(liveMarket.mrr_low)} –{" "}
-                        {formatCompactUsd(liveMarket.mrr_high)} / 月
+                        {formatCompactUsd(liveMarket.total_monthly_revenue_low)} –{" "}
+                        {formatCompactUsd(liveMarket.total_monthly_revenue_high)} / 月
                       </div>
                       <div className="text-[11px] text-muted-foreground">
-                        赛道年化规模约 {formatCompactUsd(liveMarket.mrr_mid * 12)} ARR（悬停看入参与确信度）
+                        中位 {formatCompactUsd(liveMarket.total_monthly_revenue_mid)}/月（纯订阅 MRR {formatCompactUsd(liveMarket.subscription_mrr_mid || 0)} + 买断 {formatCompactUsd(liveMarket.onetime_monthly_revenue_mid || 0)}）
                       </div>
                     </div>
                   </MetricAuditTooltip>
@@ -1121,12 +1121,17 @@ function OpportunityDetailPage() {
                                     </span>
                                     <span className="text-muted-foreground">·</span>
                                     <span>
-                                      💵 模型估算 MRR：
+                                      💵 估算总月收入：
                                       <strong className="font-mono text-emerald-700 dark:text-emerald-400 tabular-nums">
-                                        {est.mrr_mid > 0
-                                          ? `${formatCompactUsd(est.mrr_low)}–${formatCompactUsd(est.mrr_high)}/月`
+                                        {est.total_monthly_revenue_mid > 0
+                                          ? `${formatCompactUsd(est.total_monthly_revenue_low)}–${formatCompactUsd(est.total_monthly_revenue_high)}/月`
                                           : "免费/未抓内购"}
                                       </strong>
+                                      {est.total_monthly_revenue_mid > 0 ? (
+                                        <span className="ml-1 text-[11px] text-muted-foreground">
+                                          (订 {formatCompactUsd(est.subscription_mrr_mid || 0)} + 买断 {formatCompactUsd(est.onetime_monthly_revenue_mid || 0)})
+                                        </span>
+                                      ) : null}
                                     </span>
                                     {est.effective_monthly_price_usd > 0 ? (
                                       <>

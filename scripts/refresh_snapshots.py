@@ -87,6 +87,22 @@ def main() -> int:
         ).fetchall()
 
         meta = {str(r["app_id"]): dict(r) for r in rows if str(r["app_id"]).isdigit()}
+        null_snap_rows = db.conn.execute(
+            """
+            SELECT s.app_id,
+                   (SELECT MIN(r.search_rank) FROM keyword_app_rankings r WHERE r.app_id = s.app_id AND r.country = s.country) AS best_srank,
+                   COALESCE(s.chart_rank, a.best_chart_rank) AS best_chart_rank,
+                   COALESCE(s.chart_type, a.best_chart_type) AS best_chart_type
+            FROM app_snapshots s
+            LEFT JOIN apps a ON a.app_id = s.app_id AND a.country = s.country
+            WHERE s.country = ? AND s.rating_count IS NULL
+            """,
+            (cc,),
+        ).fetchall()
+        for nr in null_snap_rows:
+            naid = str(nr["app_id"])
+            if naid.isdigit() and naid not in meta:
+                meta[naid] = dict(nr)
         ids = list(meta.keys())
         print(f"=== [2/3] Batch Refreshing Ratings & Snapshots for {len(ids)} Apps (200/batch) ===", flush=True)
 

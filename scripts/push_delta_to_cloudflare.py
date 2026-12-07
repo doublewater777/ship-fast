@@ -627,17 +627,43 @@ def main() -> int:
         if args.transport in ("auto", "http") and args.url.strip():
             tried_http = True
             try:
+                import concurrent.futures
+
                 endpoint = args.url.rstrip("/") + "/api/sync/batch"
-                bsize = max(1, min(int(args.batch_size), 50))
+                base_bsize = max(1, min(int(args.batch_size), 200))
+                jobs: List[Tuple[str, List[Dict[str, Any]]]] = []
                 for tbl, rows in d1_batches.items():
-                    for i in range(0, len(rows), bsize):
-                        chunk = rows[i : i + bsize]
-                        res = post_sync_batch(
-                            endpoint,
-                            {"table": tbl, "rows": chunk},
-                            token=args.token or None,
-                        )
-                        remote_pushed += int(res.get("d1_rows_upserted", len(chunk)))
+                    tbl_bsize = (
+                        min(50, max(30, base_bsize))
+                        if tbl == "apps"
+                        else max(base_bsize, 150)
+                    )
+                    for i in range(0, len(rows), tbl_bsize):
+                        jobs.append((tbl, rows[i : i + tbl_bsize]))
+
+                def _send_one(job: Tuple[str, List[Dict[str, Any]]]) -> int:
+                    t_name, chunk_rows = job
+                    for attempt in range(3):
+                        try:
+                            res = post_sync_batch(
+                                endpoint,
+                                {"table": t_name, "rows": chunk_rows},
+                                token=args.token or None,
+                            )
+                            return int(res.get("d1_rows_upserted", len(chunk_rows)))
+                        except urllib.error.HTTPError as he:
+                            if he.code == 401 or attempt == 2:
+                                raise
+                            time.sleep(0.6 * (attempt + 1))
+                        except Exception:
+                            if attempt == 2:
+                                raise
+                            time.sleep(0.6 * (attempt + 1))
+                    return 0
+
+                with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
+                    for n_up in pool.map(_send_one, jobs):
+                        remote_pushed += n_up
                 used_transport = "http_bearer"
             except urllib.error.HTTPError as hexc:
                 if args.transport == "http" or hexc.code == 401:

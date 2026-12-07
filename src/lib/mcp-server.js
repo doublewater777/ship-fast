@@ -71,13 +71,22 @@ export const MCP_TOOLS = [
           description: "Replicability traffic-light filter (SA = S+A green-light tracks).",
         },
         min_score: { type: "number", description: "Minimum win score (0-100)." },
-        min_mrr: { type: "number", description: "Minimum estimated Top-5 MRR (USD)." },
+        min_monthly_revenue: {
+          type: "number",
+          description: "Minimum estimated Top-5 total monthly revenue (subscription MRR + one-time monthly revenue, USD).",
+        },
+        min_mrr: {
+          type: "number",
+          description: "Legacy alias for min_monthly_revenue (USD).",
+        },
         sort: {
           type: "string",
           enum: [
             "score_desc",
             "replicability_desc",
             "asa_desc",
+            "total_revenue_desc",
+            "subscription_mrr_desc",
             "mrr_desc",
             "downloads_desc",
             "pain_desc",
@@ -239,13 +248,13 @@ function summarizeTrackConfidence(item) {
   const benchCount = top5.filter(
     (c) => c?.revenue_estimate?.price_source === "category_benchmark"
   ).length;
-  const mrrConfidence =
+  const revConfidence =
     l5Count >= 3 ? "high" : l5Count >= 1 || benchCount >= 2 ? "medium" : "low";
   return {
     official_asa_verified: item?.asa_popularity !== null && item?.asa_popularity !== undefined,
     top5_l5_real_iap_count: l5Count,
     top5_category_benchmark_count: benchCount,
-    mrr_estimate_confidence: mrrConfidence,
+    revenue_estimate_confidence: revConfidence,
     win_score_tier: "ai_rule_formula",
     replicability_tier: "ai_rule_formula",
   };
@@ -283,7 +292,7 @@ async function callMcpTool(name, args = {}, env) {
       category: args?.category || "ALL",
       q: args?.q || "",
       min_score: Number(args?.min_score || 0),
-      min_mrr: Number(args?.min_mrr || 0),
+      min_monthly_revenue: Number(args?.min_monthly_revenue ?? args?.min_mrr ?? 0),
       replicability: args?.grade || "ALL",
       sort: args?.sort || "score_desc",
     });
@@ -319,7 +328,9 @@ async function callMcpTool(name, args = {}, env) {
         rating: c.rating,
         rating_count: c.rating_count,
         price_source: c.revenue_estimate?.price_source || null,
-        mrr_mid: c.revenue_estimate?.mrr_mid || 0,
+        total_monthly_revenue_mid: c.revenue_estimate?.total_monthly_revenue_mid || 0,
+        subscription_mrr_mid: c.revenue_estimate?.subscription_mrr_mid || 0,
+        onetime_monthly_revenue_mid: c.revenue_estimate?.onetime_monthly_revenue_mid || 0,
         verify_urls: appVerifyLinks(c.app_id, cc),
       })),
     }));

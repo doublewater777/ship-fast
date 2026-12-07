@@ -214,9 +214,9 @@ async function fetchL4MonthlyWrittenReviews(appId) {
 function classifyHonestVerdict(seed, est) {
   const disclosed = seed.disclosedMrrUsd;
   // Most founders publicly disclose GLOBAL revenue (US iOS ~48% -> Global iOS ≈ 2.1x US iOS)
-  const globalMid = Math.round(est.mrr_mid * 2.1);
-  const globalLow = Math.round(est.mrr_low * 2.1);
-  const globalHigh = Math.round(est.mrr_high * 2.1);
+  const globalMid = Math.round(est.total_monthly_revenue_mid * 2.1);
+  const globalLow = Math.round(est.total_monthly_revenue_low * 2.1);
+  const globalHigh = Math.round(est.total_monthly_revenue_high * 2.1);
   const ratio = disclosed > 0 ? globalMid / disclosed : 0;
   const inRange = disclosed >= globalLow && disclosed <= globalHigh;
   const within2x = ratio >= 0.5 && ratio <= 2.0;
@@ -272,9 +272,9 @@ function classifyHonestVerdict(seed, est) {
   }
 
   return {
-    global_est_mrr_low: globalLow,
-    global_est_mrr_mid: globalMid,
-    global_est_mrr_high: globalHigh,
+    global_est_total_monthly_revenue_low: globalLow,
+    global_est_total_monthly_revenue_mid: globalMid,
+    global_est_total_monthly_revenue_high: globalHigh,
     ratio: Number(ratio.toFixed(2)),
     inRange,
     within2x,
@@ -354,16 +354,16 @@ async function main() {
       disclosure_source: seed.disclosureSource,
       est_subscription_mrr_mid: est.subscription_mrr_mid,
       est_onetime_monthly_revenue_mid: est.onetime_monthly_revenue_mid,
-      est_mrr_low: est.mrr_low,
-      est_mrr_mid: est.mrr_mid,
-      est_mrr_high: est.mrr_high,
+      est_total_monthly_revenue_low: est.total_monthly_revenue_low,
+      est_total_monthly_revenue_mid: est.total_monthly_revenue_mid,
+      est_total_monthly_revenue_high: est.total_monthly_revenue_high,
       est_downloads_mid: est.monthly_downloads_mid,
       est_confidence: est.confidence,
       ...verdict,
     };
     results.push(row);
     console.log(
-      `${row.name.padEnd(28)} | real=$${row.disclosed_mrr_usd.toLocaleString().padStart(9)} | sub=$${row.est_subscription_mrr_mid.toLocaleString().padStart(7)} + 1x=$${row.est_onetime_monthly_revenue_mid.toLocaleString().padStart(5)} | eff=$${String(row.effective_monthly_price_usd).padStart(5)} × ${String(row.effective_retention_multiplier).padStart(4)}x | glob=$${row.global_est_mrr_mid.toLocaleString().padStart(9)} | ratio=${String(row.ratio).padStart(4)}x | ${row.statusLabel}`
+      `${row.name.padEnd(28)} | real=$${row.disclosed_mrr_usd.toLocaleString().padStart(9)} | sub=$${row.est_subscription_mrr_mid.toLocaleString().padStart(7)} + 1x=$${row.est_onetime_monthly_revenue_mid.toLocaleString().padStart(5)} | eff=$${String(row.effective_monthly_price_usd).padStart(5)} × ${String(row.effective_retention_multiplier).padStart(4)}x | glob=$${row.global_est_total_monthly_revenue_mid.toLocaleString().padStart(9)} | ratio=${String(row.ratio).padStart(4)}x | ${row.statusLabel}`
     );
   }
 
@@ -374,7 +374,7 @@ async function main() {
   const summary = {
     calibrated_at: new Date().toISOString().slice(0, 10),
     model_version:
-      "v1.2 (分周期 Cohort 模型：按年订 10.5x / 月订 3.8x / 周订 1.8x 独立留存建模，买断 1.0x 严格剥离不计入订阅 MRR)",
+      "v1.3 (分周期 Cohort 模型：total_monthly_revenue_mid = subscription_mrr_mid + onetime_monthly_revenue_mid，彻底移除歧义字段 mrr_mid)",
     previous_v1_median_ratio: 0.02,
     sample_size: results.length,
     exact_hit_count: results.filter((r) => r.inRange).length,

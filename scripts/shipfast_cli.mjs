@@ -8,7 +8,7 @@
  *
  * Subcommands:
  *   node scripts/shipfast_cli.mjs stats [--md]
- *   node scripts/shipfast_cli.mjs tracks [--grade SA|S|A|B|D] [--category X] [--min-score N] [--min-mrr N] [--sort score_desc|replicability_desc|asa_desc|mrr_desc] [--q TEXT] [--limit 15] [--md]
+ *   node scripts/shipfast_cli.mjs tracks [--grade SA|S|A|B|D] [--category X] [--min-score N] [--min-revenue N] [--sort score_desc|replicability_desc|asa_desc|total_revenue_desc|subscription_mrr_desc] [--q TEXT] [--limit 15] [--md]
  *   node scripts/shipfast_cli.mjs inspect <keyword> [--md]
  *   node scripts/shipfast_cli.mjs blueprint <keyword> [--out-dir DIR] [--md]
  *   node scripts/shipfast_cli.mjs acquisitions [--strategy all|buyout|snipe|abandoned|rating_bleed] [--limit 15] [--md]
@@ -207,10 +207,12 @@ function shapeTrackForAgent(it) {
       trap_warnings: it.replicability?.trap_warnings || [],
     },
     model_estimate: {
-      top5_mrr_low_usd: it.market_estimate?.mrr_low || 0,
-      top5_mrr_mid_usd: it.market_estimate?.mrr_mid || 0,
-      top5_mrr_high_usd: it.market_estimate?.mrr_high || 0,
-      top5_arr_mid_usd: (it.market_estimate?.mrr_mid || 0) * 12,
+      top5_total_monthly_revenue_low_usd: it.market_estimate?.total_monthly_revenue_low || 0,
+      top5_total_monthly_revenue_mid_usd: it.market_estimate?.total_monthly_revenue_mid || 0,
+      top5_total_monthly_revenue_high_usd: it.market_estimate?.total_monthly_revenue_high || 0,
+      top5_subscription_mrr_mid_usd: it.market_estimate?.subscription_mrr_mid || 0,
+      top5_onetime_monthly_revenue_mid_usd: it.market_estimate?.onetime_monthly_revenue_mid || 0,
+      top5_annualized_revenue_mid_usd: (it.market_estimate?.total_monthly_revenue_mid || 0) * 12,
       top5_monthly_downloads_mid: it.market_estimate?.monthly_downloads_mid || 0,
     },
   };
@@ -228,8 +230,8 @@ Commands:
     --grade SA|S|A|B|D           Filter by AI Replicability Grade (SA = Green-light S+A)
     --category <name>            Filter by App Store category (e.g. Utilities, Business)
     --min-score <0-100>          Minimum AI opportunity win score
-    --min-mrr <usd>              Minimum model-estimated Top-5 MRR (USD)
-    --sort <mode>                score_desc | replicability_desc | asa_desc | mrr_desc | pain_desc
+    --min-revenue <usd>          Minimum model-estimated Top-5 total monthly revenue (USD)
+    --sort <mode>                score_desc | replicability_desc | asa_desc | total_revenue_desc | subscription_mrr_desc | pain_desc
     --q <text>                   Search keyword, competitor name, or review pain text
     --limit <n>                  Max rows (default: 15)
     --md                         Output human-readable Markdown table instead of JSON
@@ -367,12 +369,13 @@ async function main() {
 
     if (cmd === "tracks") {
       const limit = Math.max(1, Math.min(250, Number(flags.limit || 15)));
+      const minRev = Number(flags["min-revenue"] ?? flags["min-mrr"] ?? 0);
       const out = await getOpportunitiesData(env, {
         country,
         category: flags.category || "ALL",
         signal_type: flags.signal || "ALL",
         min_score: Number(flags["min-score"] || 0),
-        min_mrr: Number(flags["min-mrr"] || 0),
+        min_monthly_revenue: minRev,
         crowding: flags.crowding || "all",
         replicability: flags.grade || "ALL",
         stage: flags.stage || "SCANNED",
@@ -381,14 +384,14 @@ async function main() {
       });
       const sliced = out.items.slice(0, limit).map(shapeTrackForAgent);
       if (asMd) {
-        console.log(`| # | 🍏 Keyword | 🍏 ASA SP | 🧠 Win | 🧠 Can Follow | 🧠 Growth Engine | 📐 Est. Top-5 MRR | 🍏 Med Ratings |`);
+        console.log(`| # | 🍏 Keyword | 🍏 ASA SP | 🧠 Win | 🧠 Can Follow | 🧠 Growth Engine | 📐 Est. Top-5 Monthly Rev (Sub MRR) | 🍏 Med Ratings |`);
         console.log(`| :- | :- | -: | -: | :- | :- | -: | -: |`);
         sliced.forEach((row, i) => {
           const o = row.official_apple_raw;
           const a = row.ai_inference;
           const m = row.model_estimate;
           console.log(
-            `| ${i + 1} | ${o.keyword} | ${o.asa_search_popularity_1to100 ?? "-"} | ${a.opportunity_score.toFixed(1)} | ${a.replicability_grade} (${a.replicability_score}) | ${a.dominant_growth_engine?.label || "-"} ~${a.dominant_growth_engine?.pct || 0}% | ${formatCompactUsd(m.top5_mrr_low_usd)}-${formatCompactUsd(m.top5_mrr_high_usd)} | ${o.median_rating_count} |`
+            `| ${i + 1} | ${o.keyword} | ${o.asa_search_popularity_1to100 ?? "-"} | ${a.opportunity_score.toFixed(1)} | ${a.replicability_grade} (${a.replicability_score}) | ${a.dominant_growth_engine?.label || "-"} ~${a.dominant_growth_engine?.pct || 0}% | ${formatCompactUsd(m.top5_total_monthly_revenue_low_usd)}-${formatCompactUsd(m.top5_total_monthly_revenue_high_usd)} (sub ${formatCompactUsd(m.top5_subscription_mrr_mid_usd)}) | ${o.median_rating_count} |`
           );
         });
       } else {
@@ -551,7 +554,8 @@ async function main() {
         limit: Number(flags.limit || 15),
       });
       if (asMd) {
-        console.log(`# Movers & Shakers (${out.telemetry?.earliest_date || "-"} -> ${out.telemetry?.latest_date || "-"}, ${out.telemetry?.distinct_dates || 0} snapshot dates, ${out.telemetry?.multi_point_apps || 0} multi-point apps)\n`);
+        const t = out.telemetry || {};
+        console.log(`# Movers & Shakers (${t.earliest_date || "-"} -> ${t.latest_date || "-"}, ${t.distinct_dates || 0} snapshot dates, ${t.multi_day_snapshot_apps ?? t.multi_point_apps ?? 0} multi-day snapshot apps, ${t.multi_day_valid_rating_apps ?? 0} valid multi-day rating apps [${t.valid_rating_coverage_pct ?? 0}%], stage=${t.time_series_maturity?.stage || "accumulating"})\n`);
         console.log(`| # | 🍏 App | 🍏 Track | 🍏 Span | 🍏 Δ Ratings | 🍏 Daily Vel | 🍏 Δ Chart | 🧠 Alerts |`);
         console.log(`| :- | :- | :- | -: | -: | -: | -: | :- |`);
         out.items.forEach((m, idx) => {

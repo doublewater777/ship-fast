@@ -1,17 +1,19 @@
 /**
- * Transparent iOS App Monthly Downloads & Per-Period Cohort Revenue Estimator (v1.2)
+ * Transparent iOS App Monthly Downloads & Per-Period Cohort Revenue Estimator (v1.3)
  *
  * Synthesizes 4 real Apple signals into auditable low / mid / high ranges while
  * STRICTLY separating:
- *   - Recurring Subscription MRR (`subscription_mrr_mid`) — modeled per billing period
- *     cohort (annual / semiannual / quarterly / monthly / weekly) with period-specific
+ *   - Total Monthly Revenue (`total_monthly_revenue_low / mid / high`) — combined monthly
+ *     gross/net run-rate across recurring subscriptions + one-time monthly purchases.
+ *   - Recurring Subscription MRR (`subscription_mrr_low / mid / high`) — modeled per billing
+ *     period cohort (annual / semiannual / quarterly / monthly / weekly) with period-specific
  *     active-subscriber retention multipliers and subscriber share weights.
  *   - One-Time / Lifetime IAP Monthly Sales (`onetime_monthly_revenue_mid`) — NEVER
  *     counted as recurring subscription MRR and NEVER multiplied by a renewal factor.
  *   - Paid Upfront Download Revenue (`revenue_model_type = "paid_upfront"`).
  *
  * Shared cleanly between Cloudflare Workers SSR/API (`radar-service.js`), MCP server,
- * calibration script, and interactive what-if sliders (`opportunity.$keyword.tsx`).
+ * CLI, calibration script, and interactive what-if sliders (`opportunity.$keyword.tsx`).
  */
 
 export const DEFAULT_ESTIMATOR_PARAMS = {
@@ -56,112 +58,213 @@ export function parseUsdPrice(priceStr, priceNum) {
   return Number.isFinite(val) && val > 0 ? val : null;
 }
 
+function stripTrialAndNormIapText(rawText, isSku = false) {
+  let out = String(rawText || "");
+  if (isSku) {
+    // Strip free-trial SKU suffixes such as `1m_t20_1w` or `trial7d` so trial length never overrides billing cadence
+    out = out.replace(/(?:_t\d+_\d+[dwmy]\b|trial[_-]?\d*[dwmy]?\b)/gi, " ");
+  }
+  out = out.replace(/([a-z])([A-Z])/g, "$1 $2");
+  out = out.replace(/[_.\/\-()]+/g, " ").toLowerCase();
+  out = out.replace(
+    /\b(?:\d+\s*(?:day|days|d|week|weeks|w|month|months)\s*(?:free\s*)?trial|free\s*trial\s*\d*\s*(?:day|days|d|week|weeks|w)?|trial\s*\d+\s*(?:day|days|d|week|weeks|w))\b/g,
+    " trial "
+  );
+  return out;
+}
+
+function detectIapCadenceTokens(normTxt, allowShortMo = false) {
+  if (
+    /\b(week|weekly|weeks|1\s*week|1week|1w|p1w|wk|7\s*day|7\s*days|7day|7days|7d)\b/.test(normTxt) ||
+    /(每周|每週|包周|\/周)/.test(normTxt)
+  ) {
+    return "P1W";
+  }
+  if (
+    /\b(year|yearly|annual|annually|1\s*year|1year|12\s*month|12\s*months|12month|12months|12m|1y|1yr|p1y|yr)\b/.test(
+      normTxt
+    ) ||
+    /(每年|年费|年付|包年|\/年)/.test(normTxt)
+  ) {
+    return "P1Y";
+  }
+  if (
+    /\b(6\s*month|6\s*months|6month|6months|6m|p6m|semi\s*annual|semiannual|half\s*year)\b/.test(
+      normTxt
+    ) ||
+    normTxt.includes("半年")
+  ) {
+    return "P6M";
+  }
+  if (
+    /\b(quarter|quarterly|3\s*month|3\s*months|3month|3months|3m|p3m)\b/.test(normTxt) ||
+    /(每季|季度|包季|\/季)/.test(normTxt)
+  ) {
+    return "P3M";
+  }
+  if (
+    /\b(month|monthly|months|1\s*month|1month|1m|p1m|per\s*month)\b/.test(normTxt) ||
+    (allowShortMo && /\bmo\b/.test(normTxt)) ||
+    /(每月|月费|月付|包月|\/月|1个月)/.test(normTxt)
+  ) {
+    return "P1M";
+  }
+  return null;
+}
+
+const ONE_TIME_IAP_TOKEN_RE =
+  /\b(one\s*time|onetime|single\s*purchase|remove\s*ads?|no\s*ads?|noads|ad\s*free|adfree|full\s*version|unlock|unlocks|unlockall|upgrade|buy|purchase|tip\s*jar|tip|tips|donate|donation|coffee|coins?|credits?|tokens?|gems?|minutes?|content\s*pack|contentpack|pack|export\s*credit)\b/;
+
+const SUBSCRIPTION_FALLBACK_TOKEN_RE =
+  /\b(subscription|subscriptions|subscribe|sub|autorenew|auto\s*renew|autorec|recurring|trial|plan)\b/;
+
+function buildCadenceTierResult(cadenceIso, usd, rawTitle) {
+  if (cadenceIso === "P1W") {
+    return {
+      kind: "weekly",
+      period: "P1W",
+      rawUsd: usd,
+      monthlyUsd: Number((usd * 4.33).toFixed(2)),
+      isSubscription: true,
+      title: String(rawTitle || "Weekly Subscription"),
+    };
+  }
+  if (cadenceIso === "P1Y") {
+    return {
+      kind: "annual",
+      period: "P1Y",
+      rawUsd: usd,
+      monthlyUsd: Number((usd / 12).toFixed(2)),
+      isSubscription: true,
+      title: String(rawTitle || "Annual Subscription"),
+    };
+  }
+  if (cadenceIso === "P6M") {
+    return {
+      kind: "semiannual",
+      period: "P6M",
+      rawUsd: usd,
+      monthlyUsd: Number((usd / 6).toFixed(2)),
+      isSubscription: true,
+      title: String(rawTitle || "Semi-Annual Subscription"),
+    };
+  }
+  if (cadenceIso === "P3M") {
+    return {
+      kind: "quarterly",
+      period: "P3M",
+      rawUsd: usd,
+      monthlyUsd: Number((usd / 3).toFixed(2)),
+      isSubscription: true,
+      title: String(rawTitle || "Quarterly Subscription"),
+    };
+  }
+  return {
+    kind: "monthly",
+    period: "P1M",
+    rawUsd: usd,
+    monthlyUsd: usd,
+    isSubscription: true,
+    title: String(rawTitle || "Monthly Subscription"),
+  };
+}
+
 /**
  * Normalize an IAP tier into its billing cadence & strict subscription vs one-time classification.
- * Hard invariant: `tier.is_subscription === false` or `period === "lifetime" / "one_time"`
- * MUST NEVER be classified as `isSubscription: true`.
+ * 100% parity with `radar/sources.py::_enrich_iap_tier`:
+ *   - Non-temporal tier words (`pro`, `plus`, `premium`, `unlimited`, `vip`) NEVER imply `P1M`.
+ *   - Both `title` and `sku` (`offerName`) are inspected with free-trial suffixes stripped first.
+ *   - Explicit `is_subscription === false` or one-time / ad-removal / consumable tokens without
+ *     any recurring cadence ALWAYS classify as `onetime` (`isSubscription: false`).
  */
 export function normalizeIapTierMonthly(tier) {
-  const title = String(tier?.title || "").toLowerCase();
+  const rawTitle = String(tier?.title || "").trim();
+  const rawPrice = String(tier?.price || "").trim();
+  const rawSku = String(tier?.sku || "").trim();
   const periodRaw = String(tier?.period || "").trim().toUpperCase();
-  const usd = parseUsdPrice(tier?.price, tier?.price_num);
+  const usd = parseUsdPrice(rawPrice, tier?.price_num);
   if (!usd) return null;
 
-  // 1. Explicit non-subscription / lifetime / one-time flags ALWAYS win
+  const tpNorm = stripTrialAndNormIapText(`${rawTitle} ${rawPrice}`, false);
+  const skuNorm = stripTrialAndNormIapText(rawSku, true);
+  const allNorm = `${tpNorm} ${skuNorm}`.trim();
+
+  // 1. Explicit Lifetime ALWAYS wins
   if (
-    tier?.is_subscription === false ||
     periodRaw === "LIFETIME" ||
+    /\b(lifetime|forever|life\s*time)\b/.test(allNorm) ||
+    /(终身|永久|买断)/.test(allNorm)
+  ) {
+    return {
+      kind: "onetime",
+      period: "lifetime",
+      rawUsd: usd,
+      monthlyUsd: usd,
+      isSubscription: false,
+      title: rawTitle || "Lifetime IAP",
+    };
+  }
+
+  // 2. Explicit non-subscription flag when no temporal cadence token exists in title/SKU
+  const detectedCadence =
+    detectIapCadenceTokens(tpNorm, true) || detectIapCadenceTokens(skuNorm, false);
+
+  if (tier?.is_subscription === false && !detectedCadence) {
+    return {
+      kind: "onetime",
+      period: "one_time",
+      rawUsd: usd,
+      monthlyUsd: usd,
+      isSubscription: false,
+      title: rawTitle || "One-Time IAP",
+    };
+  }
+
+  // 3. Explicit temporal cadence in title/price or trial-stripped SKU
+  if (detectedCadence) {
+    return buildCadenceTierResult(detectedCadence, usd, rawTitle);
+  }
+
+  // 4. Explicit one-time / ad-removal / unlock / consumable tokens (overrides legacy false `P1M` stamps!)
+  if (
     periodRaw === "ONE_TIME" ||
     periodRaw === "ONETIME" ||
     periodRaw === "NON_CONSUMABLE" ||
     periodRaw === "CONSUMABLE" ||
-    /\b(lifetime|forever|one[-\s]?time|unlock|pro\s*pack|remove\s*ads|full\s*version|tip\s*jar)\b/i.test(
-      title
-    )
+    ONE_TIME_IAP_TOKEN_RE.test(allNorm)
   ) {
     return {
       kind: "onetime",
+      period: "one_time",
       rawUsd: usd,
-      monthlyUsd: usd, // One-time price paid once per converter (no 12-month amortization + 1.0x multiplier)
+      monthlyUsd: usd,
       isSubscription: false,
-      title: String(tier?.title || "One-Time IAP"),
+      title: rawTitle || "One-Time IAP",
     };
   }
 
-  // 2. Explicit recurring billing periods
-  if (periodRaw === "P1W" || /\b(week|weekly|wk|7\s*day)\b/i.test(title)) {
-    return {
-      kind: "weekly",
-      rawUsd: usd,
-      monthlyUsd: Number((usd * 4.33).toFixed(2)),
-      isSubscription: true,
-      title: String(tier?.title || "Weekly Subscription"),
-    };
-  }
-  if (periodRaw === "P1Y" || /\b(year|yearly|annual|annually|12\s*month|yr)\b/i.test(title)) {
-    return {
-      kind: "annual",
-      rawUsd: usd,
-      monthlyUsd: Number((usd / 12).toFixed(2)),
-      isSubscription: true,
-      title: String(tier?.title || "Annual Subscription"),
-    };
-  }
-  if (periodRaw === "P6M" || /\b(6\s*month|semi[-\s]?annual|half\s*year)\b/i.test(title)) {
-    return {
-      kind: "semiannual",
-      rawUsd: usd,
-      monthlyUsd: Number((usd / 6).toFixed(2)),
-      isSubscription: true,
-      title: String(tier?.title || "Semi-Annual Subscription"),
-    };
-  }
-  if (periodRaw === "P3M" || /\b(3\s*month|quarter|quarterly)\b/i.test(title)) {
-    return {
-      kind: "quarterly",
-      rawUsd: usd,
-      monthlyUsd: Number((usd / 3).toFixed(2)),
-      isSubscription: true,
-      title: String(tier?.title || "Quarterly Subscription"),
-    };
-  }
-  if (periodRaw === "P1M" || /\b(month|monthly|mo)\b/i.test(title)) {
-    return {
-      kind: "monthly",
-      rawUsd: usd,
-      monthlyUsd: usd,
-      isSubscription: true,
-      title: String(tier?.title || "Monthly Subscription"),
-    };
+  // 5. Explicit subscription / auto-renew / trial / plan token without cadence
+  if (SUBSCRIPTION_FALLBACK_TOKEN_RE.test(allNorm)) {
+    return buildCadenceTierResult(usd >= 24.99 ? "P1Y" : "P1M", usd, rawTitle);
   }
 
-  // 3. Only treat ambiguous tiers as subscription if explicitly flagged `is_subscription === true`
+  // 6. Trusted ISO period from upstream (e.g. amp-api subscriptionPeriod) when no contradiction
+  if (["P1W", "P1M", "P3M", "P6M", "P1Y"].includes(periodRaw) && tier?.is_subscription !== false) {
+    return buildCadenceTierResult(periodRaw, usd, rawTitle);
+  }
+
   if (tier?.is_subscription === true) {
-    if (usd >= 24.99) {
-      return {
-        kind: "annual",
-        rawUsd: usd,
-        monthlyUsd: Number((usd / 12).toFixed(2)),
-        isSubscription: true,
-        title: String(tier?.title || "Subscription"),
-      };
-    }
-    return {
-      kind: "monthly",
-      rawUsd: usd,
-      monthlyUsd: usd,
-      isSubscription: true,
-      title: String(tier?.title || "Subscription"),
-    };
+    return buildCadenceTierResult(usd >= 24.99 ? "P1Y" : "P1M", usd, rawTitle);
   }
 
-  // Default fallback for unflagged non-periodic IAP: treat conservatively as one-time purchase
+  // 7. Conservative default: unverified non-temporal IAP is one-time
   return {
     kind: "onetime",
+    period: "one_time",
     rawUsd: usd,
     monthlyUsd: usd,
     isSubscription: false,
-    title: String(tier?.title || "One-Time IAP"),
+    title: rawTitle || "One-Time IAP",
   };
 }
 
@@ -205,7 +308,6 @@ export function deriveEffectivePricing(app) {
         (acc, p) => acc + (SUBSCRIPTION_COHORT_BENCHMARKS[p]?.weight || 0.2),
         0
       );
-      // If both subscriptions and one-time lifetime unlocks exist, scale lifetime buyer share by ticket size
       const subPoolShare = onetimes.length > 0 ? 1 - oneTimeShareWhenHybrid : 1.0;
 
       for (const p of presentPeriods) {
@@ -325,7 +427,8 @@ export function deriveEffectivePricing(app) {
 }
 
 /**
- * Estimate monthly downloads, recurring subscription MRR, and one-time monthly sales for a single iOS app.
+ * Estimate monthly downloads, total monthly revenue, recurring subscription MRR,
+ * and one-time monthly sales for a single iOS app.
  */
 export function estimateAppRevenue(app, overrides = {}) {
   const cfg = { ...DEFAULT_ESTIMATOR_PARAMS, ...overrides };
@@ -376,7 +479,7 @@ export function estimateAppRevenue(app, overrides = {}) {
   }
 
   // 3. L2 US Category Chart Rank floor (Free / Paid / Grossing Top 100)
-  let grossingMrrAnchor = 0;
+  let grossingRevAnchor = 0;
   if (chartRank && chartRank > 0 && chartRank <= 100) {
     signalsUsed.push(`L2美区分类榜#${chartRank}`);
     if (chartType.includes("topfree")) {
@@ -387,7 +490,7 @@ export function estimateAppRevenue(app, overrides = {}) {
       const paidChartDl = Math.round(14000 * Math.pow(chartRank, -0.85));
       dlMid = Math.max(dlMid, paidChartDl);
     } else if (chartType.includes("topgrossing")) {
-      grossingMrrAnchor = Math.round(165000 * Math.pow(chartRank, -0.88));
+      grossingRevAnchor = Math.round(165000 * Math.pow(chartRank, -0.88));
       dlSpread = Math.min(dlSpread, 0.32);
     }
   }
@@ -456,11 +559,11 @@ export function estimateAppRevenue(app, overrides = {}) {
   }
 
   let grossTotalMid = grossSubMrr + grossOneTimeRev;
-  if (grossingMrrAnchor > 0) {
+  if (grossingRevAnchor > 0) {
     const blended =
       grossTotalMid > 0
-        ? grossTotalMid * 0.45 + grossingMrrAnchor * 0.55
-        : grossingMrrAnchor;
+        ? grossTotalMid * 0.45 + grossingRevAnchor * 0.55
+        : grossingRevAnchor;
     if (pricing.hasSubscription && grossTotalMid > 0) {
       const subRatio = grossSubMrr / grossTotalMid;
       grossSubMrr = blended * subRatio;
@@ -484,13 +587,15 @@ export function estimateAppRevenue(app, overrides = {}) {
   const adjOneTimeRev = Math.round(grossOneTimeRev * feeFactor);
   const adjTotalMid = adjSubMrr + adjOneTimeRev;
 
-  const mrrSpread =
-    pricing.priceSource === "iap_tiers" || grossingMrrAnchor > 0 ? 0.38 : 0.5;
-  const mrrLow = Math.max(0, Math.round(adjTotalMid * (1 - mrrSpread)));
-  const mrrHigh = Math.max(0, Math.round(adjTotalMid * (1 + mrrSpread)));
+  const revSpread =
+    pricing.priceSource === "iap_tiers" || grossingRevAnchor > 0 ? 0.38 : 0.5;
+  const totalRevLow = Math.max(0, Math.round(adjTotalMid * (1 - revSpread)));
+  const totalRevHigh = Math.max(0, Math.round(adjTotalMid * (1 + revSpread)));
+  const subMrrLow = Math.max(0, Math.round(adjSubMrr * (1 - revSpread)));
+  const subMrrHigh = Math.max(0, Math.round(adjSubMrr * (1 + revSpread)));
 
   const confidence =
-    (dlFromL4 > 0 || grossingMrrAnchor > 0) &&
+    (dlFromL4 > 0 || grossingRevAnchor > 0) &&
     (pricing.priceSource === "iap_tiers" || pricing.priceSource === "paid_upfront")
       ? "high"
       : dlMidRounded > 0 && pricing.effectiveMonthlyUsd > 0
@@ -517,12 +622,14 @@ export function estimateAppRevenue(app, overrides = {}) {
     monthly_downloads_low: dlLow,
     monthly_downloads_mid: dlMidRounded,
     monthly_downloads_high: dlHigh,
-    // Total monthly revenue run-rate (recurring MRR + one-time monthly sales)
-    mrr_low: mrrLow,
-    mrr_mid: adjTotalMid,
-    mrr_high: mrrHigh,
-    // Strictly separated revenue buckets
+    // Total monthly revenue run-rate (recurring subscription MRR + one-time monthly sales)
+    total_monthly_revenue_low: totalRevLow,
+    total_monthly_revenue_mid: adjTotalMid,
+    total_monthly_revenue_high: totalRevHigh,
+    // Strictly separated recurring subscription MRR vs one-time monthly revenue
+    subscription_mrr_low: subMrrLow,
     subscription_mrr_mid: adjSubMrr,
+    subscription_mrr_high: subMrrHigh,
     onetime_monthly_revenue_mid: adjOneTimeRev,
     revenue_model_type: pricing.revenueModelType,
     effective_monthly_price_usd: pricing.effectiveMonthlyUsd,
@@ -543,10 +650,12 @@ export function aggregateMarketEstimate(competitors, overrides = {}) {
   let dlLow = 0;
   let dlMid = 0;
   let dlHigh = 0;
-  let mrrLow = 0;
-  let mrrMid = 0;
-  let mrrHigh = 0;
+  let totalRevLow = 0;
+  let totalRevMid = 0;
+  let totalRevHigh = 0;
+  let subMrrLow = 0;
   let subMrrMid = 0;
+  let subMrrHigh = 0;
   let oneTimeRevMid = 0;
   let pricedApps = 0;
 
@@ -555,15 +664,25 @@ export function aggregateMarketEstimate(competitors, overrides = {}) {
       c.revenue_estimate && Object.keys(overrides).length === 0
         ? c.revenue_estimate
         : estimateAppRevenue(c, overrides);
+    const itemTotalMid = Number(est.total_monthly_revenue_mid ?? 0);
+    const itemSubMid = Number(
+      est.subscription_mrr_mid ?? (est.has_subscription ? itemTotalMid : 0)
+    );
+    const itemOneTimeMid = Number(
+      est.onetime_monthly_revenue_mid ?? (!est.has_subscription ? itemTotalMid : 0)
+    );
+
     dlLow += est.monthly_downloads_low;
     dlMid += est.monthly_downloads_mid;
     dlHigh += est.monthly_downloads_high;
-    mrrLow += est.mrr_low;
-    mrrMid += est.mrr_mid;
-    mrrHigh += est.mrr_high;
-    subMrrMid += Number(est.subscription_mrr_mid ?? (est.has_subscription ? est.mrr_mid : 0));
-    oneTimeRevMid += Number(est.onetime_monthly_revenue_mid ?? (!est.has_subscription ? est.mrr_mid : 0));
-    if (est.mrr_mid > 0) pricedApps += 1;
+    totalRevLow += Number(est.total_monthly_revenue_low ?? 0);
+    totalRevMid += itemTotalMid;
+    totalRevHigh += Number(est.total_monthly_revenue_high ?? 0);
+    subMrrLow += Number(est.subscription_mrr_low ?? 0);
+    subMrrMid += itemSubMid;
+    subMrrHigh += Number(est.subscription_mrr_high ?? 0);
+    oneTimeRevMid += itemOneTimeMid;
+    if (itemTotalMid > 0) pricedApps += 1;
   }
 
   return {
@@ -572,10 +691,12 @@ export function aggregateMarketEstimate(competitors, overrides = {}) {
     monthly_downloads_low: dlLow,
     monthly_downloads_mid: dlMid,
     monthly_downloads_high: dlHigh,
-    mrr_low: mrrLow,
-    mrr_mid: mrrMid,
-    mrr_high: mrrHigh,
+    total_monthly_revenue_low: totalRevLow,
+    total_monthly_revenue_mid: totalRevMid,
+    total_monthly_revenue_high: totalRevHigh,
+    subscription_mrr_low: subMrrLow,
     subscription_mrr_mid: subMrrMid,
+    subscription_mrr_high: subMrrHigh,
     onetime_monthly_revenue_mid: oneTimeRevMid,
   };
 }

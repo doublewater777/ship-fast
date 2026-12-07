@@ -204,7 +204,8 @@ const SORT_ITEMS = [
   { value: "score_desc", label: "按 🧠 AI 胜率总分（高 → 低）" },
   { value: "replicability_desc", label: "按 🧠 AI 可跟进评分（高 → 低）" },
   { value: "asa_desc", label: "按 🍏 Apple 官方搜索热度 SP（高 → 低）" },
-  { value: "mrr_desc", label: "按 📐 估算 MRR（高 → 低）" },
+  { value: "total_revenue_desc", label: "按 📐 估算总月收入（高 → 低）" },
+  { value: "subscription_mrr_desc", label: "按 📐 纯订阅 MRR（高 → 低）" },
   { value: "downloads_desc", label: "按 📐 估算月下载（高 → 低）" },
   { value: "rising_desc", label: "按 🍏 新秀黑马数与增速" },
   { value: "pain_desc", label: "按 🍏 痛点老品数（多 → 少）" },
@@ -422,7 +423,7 @@ function RadarHomePage() {
         category,
         signal_type: signalType,
         min_score: String(minScore),
-        min_mrr: minMrr,
+        min_monthly_revenue: minMrr,
         crowding,
         replicability: replicabilityFilter,
         stage,
@@ -637,7 +638,7 @@ function RadarHomePage() {
         setCrowding("all");
         setReplicabilityFilter("ALL");
         setStage("SCANNED");
-        setSort("mrr_desc");
+        setSort("total_revenue_desc");
         if (resetToTable) setViewMode("table");
       } else if (presetId === "pain_snipe") {
         setSignalType("pain_gap");
@@ -655,7 +656,7 @@ function RadarHomePage() {
         setCrowding("all");
         setReplicabilityFilter("SA");
         setStage("SCANNED");
-        setSort("mrr_desc");
+        setSort("total_revenue_desc");
         if (resetToTable) setViewMode("table");
       }
     },
@@ -786,27 +787,31 @@ function RadarHomePage() {
 
   // Executive Macro Telemetry across current active items
   const macroMetrics = useMemo(() => {
-    let totalMrrMid = 0;
+    let totalRevMid = 0;
+    let totalSubMrrMid = 0;
     let blueOceanCount = 0;
-    let highMrrCount = 0;
+    let highRevCount = 0;
     for (const it of items) {
-      const mrr = Number(it.market_estimate?.mrr_mid || 0);
-      totalMrrMid += mrr;
+      const rev = Number(it.market_estimate?.total_monthly_revenue_mid || 0);
+      const subMrr = Number(it.market_estimate?.subscription_mrr_mid || 0);
+      totalRevMid += rev;
+      totalSubMrrMid += subMrr;
       if (
         Number(it.opportunity_score || 0) >= 65 &&
         Number(it.clone_stampede_count || 0) < 3
       ) {
         blueOceanCount += 1;
       }
-      if (mrr >= 25000) highMrrCount += 1;
+      if (rev >= 25000) highRevCount += 1;
     }
-    const avgMrr = items.length > 0 ? Math.round(totalMrrMid / items.length) : 0;
+    const avgRev = items.length > 0 ? Math.round(totalRevMid / items.length) : 0;
     return {
-      totalMrrMid,
-      totalArrMid: totalMrrMid * 12,
-      avgMrr,
+      totalRevMid,
+      totalSubMrrMid,
+      totalAnnualizedRevMid: totalRevMid * 12,
+      avgRev,
       blueOceanCount,
-      highMrrCount,
+      highRevCount,
     };
   }, [items]);
 
@@ -1267,18 +1272,19 @@ function RadarHomePage() {
               <Card className="bg-card/80">
                 <CardContent className="p-3.5 space-y-1">
                   <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-muted-foreground">
-                    <span className="truncate">赛道年化流水池 (Top-5 ARR)</span>
+                    <span className="truncate">赛道年化总收入池 (Top-5)</span>
                     <ProvenanceBadge tier="estimated" />
                   </div>
                   <div className="font-mono text-xl font-bold tracking-tight text-emerald-700 dark:text-emerald-400 tabular-nums">
-                    {formatCompactUsd(macroMetrics.totalArrMid)}
+                    {formatCompactUsd(macroMetrics.totalAnnualizedRevMid)}
                     <span className="ml-1 text-xs font-normal text-muted-foreground">
                       / 年
                     </span>
                   </div>
                   <div className="text-[11px] text-muted-foreground tabular-nums">
-                    模型均值 {formatCompactUsd(macroMetrics.avgMrr)}/月 ·{" "}
-                    {macroMetrics.highMrrCount} 条超 $25k/月
+                    均值 {formatCompactUsd(macroMetrics.avgRev)}/月 · 纯订{" "}
+                    {formatCompactUsd(macroMetrics.totalSubMrrMid)}/月 ·{" "}
+                    {macroMetrics.highRevCount} 条 ≥$25k/月
                   </div>
                 </CardContent>
               </Card>
@@ -1360,7 +1366,7 @@ function RadarHomePage() {
                   { id: "all", label: "全部已扫赛道" },
                   { id: "must_follow", label: "🟢 S/A级真可跟 (去假蓝海)" },
                   { id: "blue_ocean", label: "💎 蓝海狙击 (≥65分·低拥挤)" },
-                  { id: "cash_cow", label: "💰 现金流富矿 (MRR ≥$25k)" },
+                  { id: "cash_cow", label: "💰 现金流富矿 (总月入 ≥$25k)" },
                   { id: "pain_snipe", label: "🔥 老品口碑崩盘" },
                   { id: "locale_arb", label: "🌍 德日法西跨区套利" },
                 ].map((p) => (
@@ -1431,15 +1437,48 @@ function RadarHomePage() {
                             条记录
                           </Badge>
                           <Badge
+                            variant="outline"
+                            className="font-mono tabular-nums"
+                          >
+                            多日快照：
+                            {snapTelemetry.multi_day_snapshot_apps ??
+                              snapTelemetry.multi_point_apps ??
+                              0}{" "}
+                            款
+                          </Badge>
+                          <Badge
                             variant={
-                              Number(snapTelemetry.multi_point_apps || 0) > 0
+                              Number(
+                                snapTelemetry.multi_day_valid_rating_apps ?? 0
+                              ) > 0
                                 ? "emerald"
                                 : "amber"
                             }
+                            title={snapTelemetry.time_series_maturity?.note || ""}
                             className="font-mono tabular-nums"
                           >
-                            多点差分：{snapTelemetry.multi_point_apps || 0} 款
+                            有效多日评分：
+                            {snapTelemetry.multi_day_valid_rating_apps ??
+                              snapTelemetry.multi_point_valid_rating_apps ??
+                              0}{" "}
+                            款
+                            {snapTelemetry.valid_rating_coverage_pct !== undefined
+                              ? ` (${snapTelemetry.valid_rating_coverage_pct}%)`
+                              : ""}
                           </Badge>
+                          {snapTelemetry.time_series_maturity ? (
+                            <Badge
+                              variant={
+                                snapTelemetry.time_series_maturity.is_mature
+                                  ? "emerald"
+                                  : "amber"
+                              }
+                              title={snapTelemetry.time_series_maturity.note}
+                              className="font-mono tabular-nums"
+                            >
+                              {snapTelemetry.time_series_maturity.label}
+                            </Badge>
+                          ) : null}
                         </div>
                       ) : null}
 
@@ -1539,7 +1578,7 @@ function RadarHomePage() {
                               快照趋势曲线
                             </th>
                             <th className="py-2.5 px-2.5 text-right">
-                              估算月流水 (MRR)
+                              估算总月收入
                             </th>
                             <th className="py-2.5 pl-2 pr-4 text-right">
                               关联赛道解剖
@@ -1709,13 +1748,16 @@ function RadarHomePage() {
                                 </td>
 
                                 <td className="py-2.5 px-2.5 text-right font-mono tabular-nums">
-                                  {rev && rev.mrr_mid > 0 ? (
+                                  {rev && rev.total_monthly_revenue_mid > 0 ? (
                                     <div>
                                       <div className="font-semibold text-emerald-700 dark:text-emerald-400">
-                                        {formatCompactUsd(rev.mrr_low)}–
-                                        {formatCompactUsd(rev.mrr_high)}
+                                        {formatCompactUsd(rev.total_monthly_revenue_low)}–
+                                        {formatCompactUsd(rev.total_monthly_revenue_high)}
                                       </div>
                                       <div className="text-[10px] text-muted-foreground">
+                                        {rev.subscription_mrr_mid > 0
+                                          ? `纯订 ${formatCompactUsd(rev.subscription_mrr_mid)} · `
+                                          : "买断 · "}
                                         {formatCompactCount(
                                           rev.monthly_downloads_mid
                                         )}{" "}
@@ -2030,7 +2072,7 @@ function RadarHomePage() {
                         🐋 App Store 多包矩阵工作室帝国榜（Roll-up & Studio Intelligence）
                       </h2>
                       <p className="mt-0.5 text-xs text-muted-foreground">
-                        聚合同一开发者账号（`artist_id`）名下多款订阅工具，测算厂牌合计月流水（MRR）、年化流水（ARR）及评分低于 4.1★ 的可截胡老品数；点击任意旗下应用行或「双轴曲线」可弹出 30 天评分数、榜单排名与发版节点趋势
+                        聚合同一开发者账号（`artist_id`）名下多款产品，测算厂牌合计估算总月收入、纯订阅 MRR、年化总收入及评分低于 4.1★ 的可截胡老品数；点击任意旗下应用行或「双轴曲线」可弹出 30 天评分数、榜单排名与发版节点趋势
                       </p>
                     </div>
                     <Badge variant="violet" className="font-mono tabular-nums">
@@ -2106,13 +2148,13 @@ function RadarHomePage() {
 
                             <div className="shrink-0 text-right">
                               <div className="font-mono text-sm font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                                {emp.studio_mrr_mid > 0
-                                  ? `${formatCompactUsd(emp.studio_mrr_low)}–${formatCompactUsd(emp.studio_mrr_high)}/月`
+                                {emp.studio_total_monthly_revenue_mid > 0
+                                  ? `${formatCompactUsd(emp.studio_total_monthly_revenue_low)}–${formatCompactUsd(emp.studio_total_monthly_revenue_high)}/月`
                                   : `${formatCompactCount(emp.studio_monthly_downloads_mid)} 下载/月`}
                               </div>
                               <div className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                                {emp.studio_arr_mid > 0
-                                  ? `年化约 ${formatCompactUsd(emp.studio_arr_mid)} ARR`
+                                {emp.studio_annualized_revenue_mid > 0
+                                  ? `年化约 ${formatCompactUsd(emp.studio_annualized_revenue_mid)}${emp.studio_subscription_mrr_mid > 0 ? ` · 纯订 ${formatCompactUsd(emp.studio_subscription_mrr_mid)}/m` : ""}`
                                   : "部分内购待 L5 深抓"}
                               </div>
                             </div>
@@ -2187,8 +2229,8 @@ function RadarHomePage() {
                                     <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
                                       {app.rating ?? "-"}★ (
                                       {formatCompactCount(app.rating_count)})
-                                      {app.revenue_estimate?.mrr_mid > 0
-                                        ? ` · ${formatCompactUsd(app.revenue_estimate.mrr_mid)}/m`
+                                      {app.revenue_estimate?.total_monthly_revenue_mid > 0
+                                        ? ` · ${formatCompactUsd(app.revenue_estimate.total_monthly_revenue_mid)}/m`
                                         : ""}
                                     </span>
                                     <Button
@@ -2265,7 +2307,7 @@ function RadarHomePage() {
 
                       <div className="space-y-1">
                         <label className="block text-[11px] text-muted-foreground">
-                          最低月收入 (Top-5 MRR)
+                          最低总月收入 (Top-5)
                         </label>
                         <Select
                           ariaLabel="最低月收入门槛"
@@ -2381,7 +2423,7 @@ function RadarHomePage() {
                             <th className="py-2.5 px-2.5 w-28">🧠 AI 胜率分</th>
                             <th className="py-2.5 px-2.5">🧠 能不能跟 & 起量引擎</th>
                             <th className="py-2.5 px-2.5 text-right">
-                              📐 模型估算月流水
+                              📐 估算总月收入
                             </th>
                             <th className="py-2.5 px-2.5 text-right">
                               🍏 中位评论
@@ -2519,13 +2561,16 @@ function RadarHomePage() {
 
                                 <td className="py-2.5 px-2.5 text-right font-mono tabular-nums">
                                   <MetricAuditTooltip audit={buildMrrAudit(item)}>
-                                    {mrrEst && mrrEst.mrr_mid > 0 ? (
+                                    {mrrEst && mrrEst.total_monthly_revenue_mid > 0 ? (
                                       <div className="text-right">
                                         <div className="font-semibold text-emerald-700 dark:text-emerald-400">
-                                          {formatCompactUsd(mrrEst.mrr_low)}–
-                                          {formatCompactUsd(mrrEst.mrr_high)}
+                                          {formatCompactUsd(mrrEst.total_monthly_revenue_low)}–
+                                          {formatCompactUsd(mrrEst.total_monthly_revenue_high)}
                                         </div>
                                         <div className="text-[10px] text-muted-foreground">
+                                          {mrrEst.subscription_mrr_mid > 0
+                                            ? `订 ${formatCompactUsd(mrrEst.subscription_mrr_mid)} · `
+                                            : "买断 · "}
                                           {formatCompactCount(
                                             mrrEst.monthly_downloads_mid
                                           )}{" "}
@@ -2794,7 +2839,7 @@ function RadarHomePage() {
 
                               {(!isPending ||
                                 sigs.length > 0 ||
-                                item.market_estimate?.mrr_mid > 0 ||
+                                item.market_estimate?.total_monthly_revenue_mid > 0 ||
                                 item.market_estimate?.monthly_downloads_mid >
                                   0) ? (
                                 <div className="flex flex-wrap gap-1.5 pt-1">
@@ -2825,19 +2870,19 @@ function RadarHomePage() {
                                     );
                                   })}
                                   {item.market_estimate &&
-                                  item.market_estimate.mrr_mid > 0 ? (
+                                  item.market_estimate.total_monthly_revenue_mid > 0 ? (
                                     <MetricAuditTooltip audit={buildMrrAudit(item)}>
                                       <Badge
                                         variant="amber"
                                         className="font-mono tabular-nums"
                                       >
-                                        📐 估算MRR:{" "}
+                                        📐 估算总月入:{" "}
                                         {formatCompactUsd(
-                                          item.market_estimate.mrr_low
+                                          item.market_estimate.total_monthly_revenue_low
                                         )}
                                         –
                                         {formatCompactUsd(
-                                          item.market_estimate.mrr_high
+                                          item.market_estimate.total_monthly_revenue_high
                                         )}
                                         /月
                                       </Badge>

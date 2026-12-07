@@ -117,7 +117,7 @@ function filterMasterDoneItems(masterItems, opts = {}) {
   const category = String(opts.category || "ALL");
   const signalType = String(opts.signal_type || "ALL");
   const minScore = Number(opts.min_score || 0);
-  const minMrr = Number(opts.min_mrr || 0);
+  const minRev = Number(opts.min_monthly_revenue ?? opts.min_mrr ?? 0);
   const crowding = String(opts.crowding || "all");
   const repFilter = String(opts.replicability || "ALL").toUpperCase();
   const costProfile = String(opts.cost_profile || "ALL");
@@ -132,7 +132,7 @@ function filterMasterDoneItems(masterItems, opts = {}) {
       return false;
     }
     if (minScore > 0 && Number(it.opportunity_score || 0) < minScore) return false;
-    if (minMrr > 0 && Number(it.market_estimate?.mrr_mid || 0) < minMrr) return false;
+    if (minRev > 0 && Number(it.market_estimate?.total_monthly_revenue_mid || 0) < minRev) return false;
     const clones = Number(it.clone_stampede_count || 0);
     if (crowding === "safe_only" && clones >= 3) return false;
     if (crowding === "warning" && (clones < 3 || clones > 4)) return false;
@@ -164,8 +164,10 @@ function filterMasterDoneItems(masterItems, opts = {}) {
     out.sort((a, b) => Number(b.asa_popularity ?? -1) - Number(a.asa_popularity ?? -1) || Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0));
   } else if (sortBy === "replicability_desc") {
     out.sort((a, b) => Number(b.replicability?.score || 0) - Number(a.replicability?.score || 0) || Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0));
-  } else if (sortBy === "mrr_desc") {
-    out.sort((a, b) => Number(b.market_estimate?.mrr_mid || 0) - Number(a.market_estimate?.mrr_mid || 0) || Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0));
+  } else if (sortBy === "total_revenue_desc" || sortBy === "mrr_desc") {
+    out.sort((a, b) => Number(b.market_estimate?.total_monthly_revenue_mid || 0) - Number(a.market_estimate?.total_monthly_revenue_mid || 0) || Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0));
+  } else if (sortBy === "subscription_mrr_desc") {
+    out.sort((a, b) => Number(b.market_estimate?.subscription_mrr_mid || 0) - Number(a.market_estimate?.subscription_mrr_mid || 0) || Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0));
   } else if (sortBy === "downloads_desc") {
     out.sort((a, b) => Number(b.market_estimate?.monthly_downloads_mid || 0) - Number(a.market_estimate?.monthly_downloads_mid || 0) || Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0));
   } else if (sortBy === "rising_desc") {
@@ -379,7 +381,7 @@ export function buildCursorContextMarkdown(task, competitors, painQuotes) {
 
   if (competitors && competitors.length > 0) {
     lines.push(
-      "| 排名 | 竞品名称与副标题 | 角色与矩阵 | 总评分 / 当前版评分 | 估算月下载 / 月收入 MRR | 距上次更新 | 缺失高付费语系 | 已提取内购档位 |",
+      "| 排名 | 竞品名称与副标题 | 角色与矩阵 | 总评分 / 当前版评分 | 估算月下载 / 总月收入 | 距上次更新 | 缺失高付费语系 | 已提取内购档位 |",
       "| :- | :- | :- | :- | :- | :- | :- | :- |"
     );
     for (const comp of competitors.slice(0, 6)) {
@@ -409,8 +411,8 @@ export function buildCursorContextMarkdown(task, competitors, painQuotes) {
       const sub = comp.subtitle ? ` — *${comp.subtitle}*` : "";
       const est = comp.revenue_estimate || estimateAppRevenue(comp);
       const revCell =
-        est.mrr_mid > 0
-          ? `${formatCompactCount(est.monthly_downloads_low)}–${formatCompactCount(est.monthly_downloads_high)} / ${formatCompactUsd(est.mrr_low)}–${formatCompactUsd(est.mrr_high)}`
+        est.total_monthly_revenue_mid > 0
+          ? `${formatCompactCount(est.monthly_downloads_low)}–${formatCompactCount(est.monthly_downloads_high)} / ${formatCompactUsd(est.total_monthly_revenue_low)}–${formatCompactUsd(est.total_monthly_revenue_high)}`
           : `${formatCompactCount(est.monthly_downloads_low)}–${formatCompactCount(est.monthly_downloads_high)} / 未抓内购`;
       lines.push(
         `| #${comp.rank} | ${comp.name} (\`id${comp.app_id}\`)${sub} | ${roleTag} | ${rCell} | ${revCell} | ${staleStr} | ${missing} | ${tierStr} |`
@@ -723,7 +725,7 @@ export async function getOpportunitiesData(rawEnv, opts = {}) {
   const category = opts.category || "ALL";
   const signalType = opts.signal_type || "ALL";
   const minScore = Number(opts.min_score || 0);
-  const minMrr = Number(opts.min_mrr || 0);
+  const minRev = Number(opts.min_monthly_revenue ?? opts.min_mrr ?? 0);
   const crowding = opts.crowding || "all";
   const replicabilityFilter = String(opts.replicability || "ALL").toUpperCase();
   const stageMode = opts.stage || "SCANNED";
@@ -1063,9 +1065,9 @@ export async function getOpportunitiesData(rawEnv, opts = {}) {
   });
 
   let filteredItems = items;
-  if (minMrr > 0 && stageMode !== "PENDING") {
+  if (minRev > 0 && stageMode !== "PENDING") {
     filteredItems = filteredItems.filter(
-      (it) => Number(it.market_estimate?.mrr_mid || 0) >= minMrr
+      (it) => Number(it.market_estimate?.total_monthly_revenue_mid || 0) >= minRev
     );
   }
   if (replicabilityFilter !== "ALL" && stageMode !== "PENDING") {
@@ -1083,11 +1085,18 @@ export async function getOpportunitiesData(rawEnv, opts = {}) {
           Number(a.replicability?.score || 0) ||
         Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0)
     );
-  } else if (sortBy === "mrr_desc") {
+  } else if (sortBy === "total_revenue_desc" || sortBy === "mrr_desc") {
     filteredItems.sort(
       (a, b) =>
-        Number(b.market_estimate?.mrr_mid || 0) -
-          Number(a.market_estimate?.mrr_mid || 0) ||
+        Number(b.market_estimate?.total_monthly_revenue_mid || 0) -
+          Number(a.market_estimate?.total_monthly_revenue_mid || 0) ||
+        Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0)
+    );
+  } else if (sortBy === "subscription_mrr_desc") {
+    filteredItems.sort(
+      (a, b) =>
+        Number(b.market_estimate?.subscription_mrr_mid || 0) -
+          Number(a.market_estimate?.subscription_mrr_mid || 0) ||
         Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0)
     );
   } else if (sortBy === "downloads_desc") {
@@ -1104,7 +1113,7 @@ export async function getOpportunitiesData(rawEnv, opts = {}) {
     (!category || category.toUpperCase() === "ALL") &&
     (!signalType || signalType.toUpperCase() === "ALL") &&
     minScore <= 0 &&
-    minMrr <= 0 &&
+    minRev <= 0 &&
     crowding === "all" &&
     replicabilityFilter === "ALL" &&
     (!costProfile || costProfile.toUpperCase() === "ALL") &&
@@ -1703,9 +1712,27 @@ export async function captureSnapshotsAtEdge(rawEnv, country = "US", maxApps = 8
       .all()
   ).results || [];
 
+  // Also hydrate ALL chart-RSS snapshot rows on todayStr with NULL rating_count so valid multi-day rating coverage stays near 100%
+  const nullSnapRows = (
+    await env.DB.prepare(
+      `SELECT s.app_id,
+              (SELECT MIN(r.search_rank) FROM keyword_app_rankings r WHERE r.app_id = s.app_id AND r.country = s.country) AS best_srank,
+              s.chart_rank AS best_chart_rank,
+              s.chart_type AS best_chart_type
+       FROM app_snapshots s
+       WHERE s.country = ? AND s.snapshot_date = ? AND s.rating_count IS NULL`
+    )
+      .bind(cc, todayStr)
+      .all()
+  ).results || [];
+
   const metaByApp = new Map();
   for (const row of targetRows) {
     metaByApp.set(String(row.app_id), row);
+  }
+  for (const nr of nullSnapRows) {
+    const aid = String(nr.app_id);
+    if (!metaByApp.has(aid)) metaByApp.set(aid, nr);
   }
   const allIds = Array.from(metaByApp.keys()).filter((x) => /^\d+$/.test(x));
 
@@ -1869,30 +1896,45 @@ export async function getMoversAndShakersData(rawEnv, opts = {}) {
 
   let multiPointApps = 0;
   let multiPointValidRatingApps = 0;
-  const multiSnapDeltaIds = [];
+  const multiSnapDeltaCandidates = [];
   for (const [aid, pts] of snapsByApp.entries()) {
     pts.sort((a, b) => String(a.date).localeCompare(String(b.date)));
     if (pts.length >= 2 && pts[0].date !== pts[pts.length - 1].date) {
       multiPointApps += 1;
       const validRatingPts = pts.filter((p) => p.rating_count !== null);
-      let hasRatingGain = false;
+      let ratingGain = 0;
       if (
         validRatingPts.length >= 2 &&
         validRatingPts[0].date !== validRatingPts[validRatingPts.length - 1].date
       ) {
         multiPointValidRatingApps += 1;
-        hasRatingGain =
-          validRatingPts[validRatingPts.length - 1].rating_count >
-          validRatingPts[0].rating_count;
+        ratingGain = Math.max(
+          0,
+          validRatingPts[validRatingPts.length - 1].rating_count -
+            validRatingPts[0].rating_count
+        );
       }
-      const hasChartGain =
-        Boolean(pts[pts.length - 1].chart_rank) &&
-        (!pts[0].chart_rank || pts[pts.length - 1].chart_rank < pts[0].chart_rank);
-      if (hasRatingGain || hasChartGain) {
-        multiSnapDeltaIds.push(aid);
+      const lastChart = pts[pts.length - 1].chart_rank;
+      const firstChart = pts[0].chart_rank;
+      const chartGain = lastChart
+        ? firstChart
+          ? Math.max(0, firstChart - lastChart)
+          : Math.max(0, 101 - lastChart)
+        : 0;
+      const lastSrank = pts[pts.length - 1].search_rank;
+      const firstSrank = pts[0].search_rank;
+      const srankGain =
+        firstSrank && lastSrank ? Math.max(0, firstSrank - lastSrank) : 0;
+      if (ratingGain > 0 || chartGain > 0 || srankGain > 0) {
+        multiSnapDeltaCandidates.push({
+          aid,
+          priority: ratingGain * 2 + chartGain * 5 + srankGain * 8,
+        });
       }
     }
   }
+  multiSnapDeltaCandidates.sort((a, b) => b.priority - a.priority);
+  const multiSnapDeltaIds = multiSnapDeltaCandidates.map((x) => x.aid);
 
   // 2. Pull bounded active candidate apps WITHOUT any correlated subqueries (eliminates 2.26M-row scan!)
   const where = ["a.country = ?"];
@@ -1909,7 +1951,8 @@ export async function getMoversAndShakersData(rawEnv, opts = {}) {
   }
 
   const candidateLimit = Math.min(280, Math.max(80, limit * 3));
-  const deltaSample = multiSnapDeltaIds.slice(0, 60);
+  const maxDeltaBinds = Math.max(10, 92 - bindParams.length);
+  const deltaSample = multiSnapDeltaIds.slice(0, Math.min(80, maxDeltaBinds));
   const deltaInClause =
     deltaSample.length > 0
       ? ` OR a.app_id IN (${deltaSample.map(() => "?").join(",")})`
@@ -2152,6 +2195,14 @@ export async function getMoversAndShakersData(rawEnv, opts = {}) {
     }
   }
 
+  const maturity = buildTimeSeriesMaturity(
+    earliestDate,
+    latestDate,
+    distinctDatesSet.size,
+    multiPointApps,
+    multiPointValidRatingApps
+  );
+
   return setIsolateCache(
     movCacheKey,
     {
@@ -2161,7 +2212,13 @@ export async function getMoversAndShakersData(rawEnv, opts = {}) {
         earliest_date: earliestDate,
         latest_date: latestDate,
         distinct_dates: distinctDatesSet.size,
+        observation_span_days: maturity.observation_span_days,
         total_snapshot_rows: snapRows.length,
+        multi_day_snapshot_apps: multiPointApps,
+        multi_day_valid_rating_apps: multiPointValidRatingApps,
+        valid_rating_coverage_pct: maturity.valid_rating_coverage_pct,
+        time_series_maturity: maturity,
+        // Backward-compatible aliases
         multi_point_apps: multiPointApps,
         multi_point_valid_rating_apps: multiPointValidRatingApps,
       },
@@ -2170,6 +2227,56 @@ export async function getMoversAndShakersData(rawEnv, opts = {}) {
     },
     180_000
   );
+}
+
+export function buildTimeSeriesMaturity(
+  earliestDate,
+  latestDate,
+  distinctDates,
+  multiDaySnapshotApps,
+  multiDayValidRatingApps
+) {
+  const spanDays =
+    earliestDate && latestDate && latestDate > earliestDate
+      ? Math.max(
+          1,
+          Math.round((Date.parse(latestDate) - Date.parse(earliestDate)) / 86400000) || 1
+        )
+      : 0;
+  const snapApps = Number(multiDaySnapshotApps || 0);
+  const validApps = Number(multiDayValidRatingApps || 0);
+  const covPct =
+    snapApps > 0 ? Number(((validApps / snapApps) * 100).toFixed(1)) : 0;
+  const datesCnt = Number(distinctDates || 0);
+
+  let stage = "accumulating";
+  let label = "早期时序累积阶段 (<7天)";
+  let isMature = false;
+  if (spanDays >= 14 && datesCnt >= 7 && validApps >= 500) {
+    stage = "mature_14d_plus";
+    label = "成熟多日时序 (≥14天)";
+    isMature = true;
+  } else if (spanDays >= 7 && datesCnt >= 4 && validApps >= 300) {
+    stage = "preliminary_7d";
+    label = "初步周级时序 (7–13天)";
+    isMature = false;
+  }
+
+  const note = isMature
+    ? `已覆盖 ${datesCnt} 个快照日（跨度 ${spanDays} 天），${validApps.toLocaleString()} / ${snapApps.toLocaleString()} 款多日快照 App 具备有效多日评分（覆盖率 ${covPct}%），可支撑稳定趋势判断。`
+    : `当前观测跨度 ${spanDays} 天（${datesCnt} 个快照日），${snapApps.toLocaleString()} 款多日快照 App 中有 ${validApps.toLocaleString()} 款具备有效多日评分（覆盖率 ${covPct}%）；时序样本仍在持续每日累积，短期斜率仅作早期异动线索，不宜外推为 30 天稳态增速。`;
+
+  return {
+    stage,
+    label,
+    is_mature: isMature,
+    observation_span_days: spanDays,
+    distinct_dates: datesCnt,
+    multi_day_snapshot_apps: snapApps,
+    multi_day_valid_rating_apps: validApps,
+    valid_rating_coverage_pct: covPct,
+    note,
+  };
 }
 
 export async function getDeveloperEmpiresData(rawEnv, opts = {}) {
@@ -2256,9 +2363,11 @@ export async function getDeveloperEmpiresData(rawEnv, opts = {}) {
   const empires = studioRows.map((sr) => {
     const k = Number(sr.artist_id);
     const portfolio = appsByArtist.get(k) || [];
-    let mrrLow = 0;
-    let mrrMid = 0;
-    let mrrHigh = 0;
+    let revLow = 0;
+    let revMid = 0;
+    let revHigh = 0;
+    let subMrrMid = 0;
+    let onetimeMid = 0;
     let dlMid = 0;
     let vulnerableCount = 0;
     let chartedCount = 0;
@@ -2266,10 +2375,12 @@ export async function getDeveloperEmpiresData(rawEnv, opts = {}) {
 
     for (const app of portfolio) {
       const est = app.revenue_estimate;
-      mrrLow += est.mrr_low;
-      mrrMid += est.mrr_mid;
-      mrrHigh += est.mrr_high;
-      dlMid += est.monthly_downloads_mid;
+      revLow += Number(est.total_monthly_revenue_low || 0);
+      revMid += Number(est.total_monthly_revenue_mid || 0);
+      revHigh += Number(est.total_monthly_revenue_high || 0);
+      subMrrMid += Number(est.subscription_mrr_mid || 0);
+      onetimeMid += Number(est.onetime_monthly_revenue_mid || 0);
+      dlMid += Number(est.monthly_downloads_mid || 0);
       if (app.primary_genre) genreSet.add(app.primary_genre);
       if (app.best_chart_rank) chartedCount += 1;
       if (
@@ -2291,10 +2402,12 @@ export async function getDeveloperEmpiresData(rawEnv, opts = {}) {
       genres: Array.from(genreSet),
       vulnerable_app_count: vulnerableCount,
       charted_app_count: chartedCount,
-      studio_mrr_low: mrrLow,
-      studio_mrr_mid: mrrMid,
-      studio_mrr_high: mrrHigh,
-      studio_arr_mid: mrrMid * 12,
+      studio_total_monthly_revenue_low: revLow,
+      studio_total_monthly_revenue_mid: revMid,
+      studio_total_monthly_revenue_high: revHigh,
+      studio_subscription_mrr_mid: subMrrMid,
+      studio_onetime_monthly_revenue_mid: onetimeMid,
+      studio_annualized_revenue_mid: revMid * 12,
       studio_monthly_downloads_mid: dlMid,
       apps: portfolio.slice(0, 12),
     };
@@ -2302,7 +2415,7 @@ export async function getDeveloperEmpiresData(rawEnv, opts = {}) {
 
   empires.sort(
     (a, b) =>
-      b.studio_mrr_mid - a.studio_mrr_mid ||
+      b.studio_total_monthly_revenue_mid - a.studio_total_monthly_revenue_mid ||
       b.app_count - a.app_count ||
       b.total_ratings - a.total_ratings
   );
@@ -2961,7 +3074,7 @@ export async function getTrackCompetitorArenaData(rawEnv, keyword, opts = {}) {
       concentration: {
         hhi_index: 0,
         structure_label: "空白蓝海",
-        top1_mrr_share_pct: 0,
+        top1_revenue_share_pct: 0,
         primary_snipe_target: null,
       },
       competitors: [],
@@ -3256,9 +3369,13 @@ export async function getTrackCompetitorArenaData(rawEnv, keyword, opts = {}) {
     };
   });
 
-  // Compute HHI Market Share Concentration based on MRR (or downloads if all free)
-  const totalMrr = competitors.reduce(
-    (s, c) => s + Number(c.revenue_estimate?.mrr_mid || 0),
+  // Compute HHI Market Share Concentration based on Total Monthly Revenue (or downloads if all free)
+  const totalRev = competitors.reduce(
+    (s, c) => s + Number(c.revenue_estimate?.total_monthly_revenue_mid || 0),
+    0
+  );
+  const totalSubMrr = competitors.reduce(
+    (s, c) => s + Number(c.revenue_estimate?.subscription_mrr_mid || 0),
     0
   );
   const totalDl = Math.max(
@@ -3273,8 +3390,8 @@ export async function getTrackCompetitorArenaData(rawEnv, keyword, opts = {}) {
   let top1Share = 0;
   for (const c of competitors) {
     const sharePct =
-      totalMrr > 0
-        ? (Number(c.revenue_estimate?.mrr_mid || 0) / totalMrr) * 100
+      totalRev > 0
+        ? (Number(c.revenue_estimate?.total_monthly_revenue_mid || 0) / totalRev) * 100
         : (Number(c.revenue_estimate?.monthly_downloads_mid || 0) / totalDl) *
           100;
     c.market_share_pct = Number(sharePct.toFixed(1));
@@ -3289,7 +3406,7 @@ export async function getTrackCompetitorArenaData(rawEnv, keyword, opts = {}) {
         ? "🟡 双强/多寡头（适合差异化痛点侧翼包抄）"
         : "🔴 单寡头垄断（建议避开正面对撞，切长尾+跨语系）";
 
-  // Identify #1 high-value vulnerable incumbent (high traffic/MRR + high vulnerability)
+  // Identify #1 high-value vulnerable incumbent (high traffic/revenue + high vulnerability)
   const snipeCandidates = [...competitors].sort(
     (a, b) =>
       b.moat.vulnerability *
@@ -3299,7 +3416,13 @@ export async function getTrackCompetitorArenaData(rawEnv, keyword, opts = {}) {
   );
   const primaryTarget = snipeCandidates[0] || null;
   const arenaReplicability = analyzeTrackReplicability(
-    { ...taskRow, market_estimate: { mrr_mid: totalMrr } },
+    {
+      ...taskRow,
+      market_estimate: {
+        total_monthly_revenue_mid: totalRev,
+        subscription_mrr_mid: totalSubMrr,
+      },
+    },
     competitors
   );
 
@@ -3316,15 +3439,19 @@ export async function getTrackCompetitorArenaData(rawEnv, keyword, opts = {}) {
     concentration: {
       hhi_index: hhiRounded,
       structure_label: structureLabel,
-      top1_mrr_share_pct: Number(top1Share.toFixed(1)),
-      total_top5_mrr_mid: totalMrr,
+      top1_revenue_share_pct: Number(top1Share.toFixed(1)),
+      total_top5_monthly_revenue_mid: totalRev,
+      total_top5_subscription_mrr_mid: totalSubMrr,
       primary_snipe_target: primaryTarget
         ? {
             app_id: primaryTarget.app_id,
             name: primaryTarget.name,
             rank: primaryTarget.rank,
             vulnerability: primaryTarget.moat.vulnerability,
-            mrr_mid: primaryTarget.revenue_estimate?.mrr_mid || 0,
+            total_monthly_revenue_mid:
+              primaryTarget.revenue_estimate?.total_monthly_revenue_mid || 0,
+            subscription_mrr_mid:
+              primaryTarget.revenue_estimate?.subscription_mrr_mid || 0,
             reason:
               primaryTarget.days_since_update >= 240
                 ? `断更 ${primaryTarget.days_since_update} 天但仍占 #${primaryTarget.rank} 流量位`
@@ -3488,7 +3615,7 @@ export async function getAcquisitionTargetsData(rawEnv, opts = {}) {
     };
 
     const revEst = estimateAppRevenue(parsedApp);
-    if (revEst.mrr_mid <= 0 && revEst.monthly_downloads_mid < 200) continue;
+    if (revEst.total_monthly_revenue_mid <= 0 && revEst.monthly_downloads_mid < 200) continue;
 
     const staleDays = parsedApp.days_since_update || 0;
     const ratingVal = parsedApp.rating || 4.5;
@@ -3516,7 +3643,7 @@ export async function getAcquisitionTargetsData(rawEnv, opts = {}) {
     // Distress & Opportunity Alpha Score (0 - 99.5)
     const cashWeight = Math.min(
       36,
-      Math.log10(Math.max(100, revEst.mrr_mid) + 1) * 8.2
+      Math.log10(Math.max(100, revEst.total_monthly_revenue_mid) + 1) * 8.2
     );
     const abandonWeight = Math.min(28, (staleDays / 365) * 18);
     const bleedWeight = Math.min(
@@ -3534,7 +3661,7 @@ export async function getAcquisitionTargetsData(rawEnv, opts = {}) {
       ).toFixed(1)
     );
 
-    const netArr = Math.round(revEst.mrr_mid * 12 * 0.85);
+    const netArr = Math.round(revEst.total_monthly_revenue_mid * 12 * 0.85);
     // Distressed multiple discounts older/decaying apps (1.8x - 2.7x Net ARR)
     const distressedMultLow = staleDays >= 365 ? 1.8 : 2.1;
     const distressedMultHigh = staleDays >= 365 ? 2.5 : 2.9;
@@ -3583,7 +3710,8 @@ export async function getAcquisitionTargetsData(rawEnv, opts = {}) {
   targets.sort(
     (a, b) =>
       b.deal_score - a.deal_score ||
-      b.revenue_estimate.mrr_mid - a.revenue_estimate.mrr_mid
+      b.revenue_estimate.total_monthly_revenue_mid -
+        a.revenue_estimate.total_monthly_revenue_mid
   );
 
   const buyoutCount = targets.filter((t) => t.primary_playbook === "buyout").length;
@@ -3793,9 +3921,13 @@ export async function getWorkerHealthData(rawEnv, country = "US") {
          (SELECT COUNT(*) FROM keyword_tasks WHERE country = ? AND stage = 'DONE') AS done_tracks,
          (SELECT COUNT(*) FROM keyword_tasks WHERE country = ? AND asa_popularity IS NOT NULL) AS official_asa_tracks,
          (SELECT COUNT(*) FROM apps WHERE country = ? AND iap_tiers_json IS NOT NULL AND iap_tiers_json != '[]') AS l5_iap_apps,
-         (SELECT COUNT(DISTINCT snapshot_date) FROM app_snapshots WHERE country = ?) AS snapshot_dates`
+         (SELECT COUNT(DISTINCT snapshot_date) FROM app_snapshots WHERE country = ?) AS snapshot_dates,
+         (SELECT MIN(snapshot_date) FROM app_snapshots WHERE country = ?) AS earliest_snapshot_date,
+         (SELECT MAX(snapshot_date) FROM app_snapshots WHERE country = ?) AS latest_snapshot_date,
+         (SELECT COUNT(*) FROM (SELECT app_id FROM app_snapshots WHERE country = ? GROUP BY app_id HAVING COUNT(DISTINCT snapshot_date) >= 2)) AS multi_day_snapshot_apps,
+         (SELECT COUNT(*) FROM (SELECT app_id FROM app_snapshots WHERE country = ? AND rating_count IS NOT NULL AND (rating_count > 0 OR rating IS NOT NULL) GROUP BY app_id HAVING COUNT(DISTINCT snapshot_date) >= 2)) AS multi_day_valid_rating_apps`
     )
-      .bind(cc, cc, cc, cc)
+      .bind(cc, cc, cc, cc, cc, cc, cc, cc)
       .first();
     let activeAnomalies = 0;
     try {
@@ -3813,6 +3945,8 @@ export async function getWorkerHealthData(rawEnv, country = "US") {
     const r2MovMeta = await readR2SnapshotWithMeta(env, `movers_30_${cc}`);
     const d1Done = Number(probe?.done_tracks || 0);
     const d1Asa = Number(probe?.official_asa_tracks || 0);
+    const d1MultiSnap = Number(probe?.multi_day_snapshot_apps || 0);
+    const d1MultiValidRating = Number(probe?.multi_day_valid_rating_apps || 0);
     const servedDone =
       r2StatsMeta?.data?.task_stages?.DONE !== undefined
         ? Number(r2StatsMeta.data.task_stages.DONE)
@@ -3821,10 +3955,30 @@ export async function getWorkerHealthData(rawEnv, country = "US") {
       r2StatsMeta?.data?.tracks_with_official_asa !== undefined
         ? Number(r2StatsMeta.data.tracks_with_official_asa)
         : d1Asa;
+    const movTel = r2MovMeta?.data?.telemetry;
     const servedSnapDates =
-      r2MovMeta?.data?.telemetry?.distinct_dates !== undefined
-        ? Number(r2MovMeta.data.telemetry.distinct_dates)
+      movTel?.distinct_dates !== undefined
+        ? Number(movTel.distinct_dates)
         : Number(probe?.snapshot_dates || 0);
+    const servedMultiSnap =
+      movTel?.multi_day_snapshot_apps !== undefined
+        ? Number(movTel.multi_day_snapshot_apps)
+        : movTel?.multi_point_apps !== undefined
+          ? Number(movTel.multi_point_apps)
+          : d1MultiSnap;
+    const servedMultiValidRating =
+      movTel?.multi_day_valid_rating_apps !== undefined
+        ? Number(movTel.multi_day_valid_rating_apps)
+        : movTel?.multi_point_valid_rating_apps !== undefined
+          ? Number(movTel.multi_point_valid_rating_apps)
+          : d1MultiValidRating;
+    const timeSeriesMaturity = buildTimeSeriesMaturity(
+      movTel?.earliest_date || probe?.earliest_snapshot_date || null,
+      movTel?.latest_date || probe?.latest_snapshot_date || null,
+      servedSnapDates,
+      servedMultiSnap,
+      servedMultiValidRating
+    );
     const inSync = d1Done === servedDone && d1Asa === servedAsa;
 
     return {
@@ -3847,6 +4001,8 @@ export async function getWorkerHealthData(rawEnv, country = "US") {
         official_asa_tracks: servedAsa,
         l5_iap_apps: Number(probe?.l5_iap_apps || 0),
         snapshot_dates: servedSnapDates,
+        multi_day_snapshot_apps: servedMultiSnap,
+        multi_day_valid_rating_apps: servedMultiValidRating,
         active_anomalies: activeAnomalies,
       },
       d1_probe: {
@@ -3854,8 +4010,11 @@ export async function getWorkerHealthData(rawEnv, country = "US") {
         official_asa_tracks: d1Asa,
         l5_iap_apps: Number(probe?.l5_iap_apps || 0),
         snapshot_dates: Number(probe?.snapshot_dates || 0),
+        multi_day_snapshot_apps: d1MultiSnap,
+        multi_day_valid_rating_apps: d1MultiValidRating,
         active_anomalies: activeAnomalies,
       },
+      time_series_maturity: timeSeriesMaturity,
       sync_status: {
         in_sync: inSync,
         r2_snapshot_generated_at: r2StatsMeta?.generated_at || null,

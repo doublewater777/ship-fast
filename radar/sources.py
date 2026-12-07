@@ -795,32 +795,42 @@ def _parse_amp_catalog_item(item: Dict[str, Any]) -> Dict[str, Any]:
             price_num = None
             currency_code = None
             sub_period = ia.get("subscriptionPeriod")
-            is_sub = bool(ia.get("isSubscription") or sub_period)
+            raw_is_sub = ia.get("isSubscription")
+            offer_sku = str(ia.get("offerName") or "")
             if offers and isinstance(offers[0], dict):
                 price_fmt = offers[0].get("priceFormatted")
                 price_num = offers[0].get("price")
                 currency_code = offers[0].get("currencyCode")
                 sub_period = sub_period or offers[0].get("subscriptionPeriod")
+                offer_sku = offer_sku or str(offers[0].get("offerName") or "")
             if not price_fmt and ia.get("priceFormatted"):
                 price_fmt = ia.get("priceFormatted")
             if name and price_fmt:
                 key = (name, str(price_fmt))
                 if key not in seen_iap:
                     seen_iap.add(key)
+                    classified = _enrich_iap_tier(
+                        name,
+                        str(price_fmt),
+                        sku=offer_sku,
+                        period_hint=str(sub_period) if sub_period else None,
+                        is_sub_hint=bool(raw_is_sub) if raw_is_sub is not None else None,
+                    )
                     iap_tiers.append(
                         {
                             "iap_id": str(iap.get("id") or ""),
                             "title": name,
                             "price": str(price_fmt),
-                            "price_num": price_num,
+                            "price_num": price_num if price_num is not None else classified.get("price_num"),
                             "currency": currency_code,
+                            "sku": offer_sku or None,
                             "description": (
                                 ia.get("description", {}).get("standard")
                                 if isinstance(ia.get("description"), dict)
                                 else ia.get("description")
                             ),
-                            "is_subscription": is_sub,
-                            "period": sub_period,
+                            "is_subscription": classified["is_subscription"],
+                            "period": classified.get("period"),
                         }
                     )
 
@@ -1024,10 +1034,76 @@ def _parse_amp_catalog_item(item: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _enrich_iap_tier(title: str, price: str) -> Dict[str, Any]:
-    """Parse numeric price and infer subscription period from IAP title + formatted price."""
+def _strip_trial_and_norm_iap_text(raw_text: str, is_sku: bool = False) -> str:
+    out = str(raw_text or "")
+    if is_sku:
+        # Strip free-trial suffixes in SKUs such as `1m_t20_1w` or `trial7d` so trial length never overrides billing cadence
+        out = re.sub(r"(?:_t\d+_\d+[dwmy]\b|trial[_-]?\d*[dwmy]?\b)", " ", out, flags=re.I)
+    out = re.sub(r"([a-z])([A-Z])", r"\1 \2", out)
+    out = re.sub(r"[_\.\-/()]+", " ", out).lower()
+    out = re.sub(
+        r"\b(?:\d+\s*(?:day|days|d|week|weeks|w|month|months)\s*(?:free\s*)?trial|free\s*trial\s*\d*\s*(?:day|days|d|week|weeks|w)?|trial\s*\d+\s*(?:day|days|d|week|weeks|w))\b",
+        " trial ",
+        out,
+    )
+    return out
+
+
+def _detect_iap_cadence_tokens(norm_txt: str, allow_short_mo: bool = False) -> Optional[str]:
+    if re.search(
+        r"\b(week|weekly|weeks|1\s*week|1week|1w|p1w|wk|7\s*day|7\s*days|7day|7days|7d)\b",
+        norm_txt,
+    ) or any(w in norm_txt for w in ("每周", "每週", "包周", "/周")):
+        return "P1W"
+    if re.search(
+        r"\b(year|yearly|annual|annually|1\s*year|1year|12\s*month|12\s*months|12month|12months|12m|1y|1yr|p1y|yr)\b",
+        norm_txt,
+    ) or any(w in norm_txt for w in ("每年", "年费", "年付", "包年", "/年")):
+        return "P1Y"
+    if (
+        re.search(
+            r"\b(6\s*month|6\s*months|6month|6months|6m|p6m|semi\s*annual|semiannual|half\s*year)\b",
+            norm_txt,
+        )
+        or "半年" in norm_txt
+    ):
+        return "P6M"
+    if re.search(
+        r"\b(quarter|quarterly|3\s*month|3\s*months|3month|3months|3m|p3m)\b",
+        norm_txt,
+    ) or any(w in norm_txt for w in ("每季", "季度", "包季", "/季")):
+        return "P3M"
+    if (
+        re.search(r"\b(month|monthly|months|1\s*month|1month|1m|p1m|per\s*month)\b", norm_txt)
+        or (allow_short_mo and re.search(r"\bmo\b", norm_txt))
+        or any(w in norm_txt for w in ("每月", "月费", "月付", "包月", "/月", "1个月"))
+    ):
+        return "P1M"
+    return None
+
+
+def _enrich_iap_tier(
+    title: str,
+    price: str,
+    sku: str = "",
+    period_hint: Optional[str] = None,
+    is_sub_hint: Optional[bool] = None,
+) -> Dict[str, Any]:
+    """
+    Canonical IAP subscription vs. one-time classifier shared identically with
+    `src/lib/revenue-estimator.js::normalizeIapTierMonthly`.
+
+    Hard rules:
+      - Never classify non-temporal marketing words (`pro`, `plus`, `premium`, `unlimited`, `vip`)
+        as `P1M` monthly subscriptions without a billing cadence or explicit subscription token.
+      - Strip free-trial durations (`7 Days Trial`, `_t20_1w`) before matching billing cadence.
+      - Inspect both `title` and `offerName` (`sku`) with word/delimiter boundaries.
+    """
     t_clean = str(title or "").strip()
     p_clean = str(price or "").strip()
+    s_clean = str(sku or "").strip()
+    p_hint = str(period_hint or "").strip().upper()
+
     m_num = re.search(r"(\d[\d,]*(?:\.\d+)?)", p_clean)
     price_num: Optional[float] = None
     if m_num:
@@ -1036,33 +1112,54 @@ def _enrich_iap_tier(title: str, price: str) -> Dict[str, Any]:
         except ValueError:
             price_num = None
 
-    lower = f"{t_clean} {p_clean}".lower()
-    period: Optional[str] = None
+    tp_norm = _strip_trial_and_norm_iap_text(f"{t_clean} {p_clean}", is_sku=False)
+    sku_norm = _strip_trial_and_norm_iap_text(s_clean, is_sku=True)
+    all_norm = f"{tp_norm} {sku_norm}".strip()
+
+    period = "one_time"
     is_sub = False
-    if any(w in lower for w in ("lifetime", "forever", "one-time", "one time", "unlock all", "买断", "终身", "永久")):
+
+    if (
+        p_hint == "LIFETIME"
+        or re.search(r"\b(lifetime|forever|life\s*time)\b", all_norm)
+        or any(w in all_norm for w in ("终身", "永久", "买断"))
+    ):
         period = "lifetime"
         is_sub = False
-    elif any(w in lower for w in ("week", "weekly", "7-day", "周")):
-        period = "P1W"
-        is_sub = True
-    elif any(w in lower for w in ("year", "yearly", "annual", "annually", "12 month", "12-month", "年")):
-        period = "P1Y"
-        is_sub = True
-    elif any(w in lower for w in ("6 month", "6-month", "semi-annual", "half year", "半年")):
-        period = "P6M"
-        is_sub = True
-    elif any(w in lower for w in ("quarter", "quarterly", "3 month", "3-month", "季")):
-        period = "P3M"
-        is_sub = True
-    elif any(w in lower for w in ("month", "monthly", "1-month", "月", "pro", "plus", "premium", "unlimited", "vip")):
-        period = "P1M"
-        is_sub = True
+    else:
+        cad = _detect_iap_cadence_tokens(tp_norm, allow_short_mo=True) or _detect_iap_cadence_tokens(
+            sku_norm, allow_short_mo=False
+        )
+        if cad:
+            period = cad
+            is_sub = True
+        elif p_hint in ("ONE_TIME", "ONETIME", "NON_CONSUMABLE", "CONSUMABLE") or re.search(
+            r"\b(one\s*time|onetime|single\s*purchase|remove\s*ads?|no\s*ads?|noads|ad\s*free|adfree|full\s*version|unlock|unlocks|unlockall|upgrade|buy|purchase|tip\s*jar|tip|tips|donate|donation|coffee|coins?|credits?|tokens?|gems?|minutes?|content\s*pack|contentpack|pack|export\s*credit)\b",
+            all_norm,
+        ):
+            period = "one_time"
+            is_sub = False
+        elif re.search(
+            r"\b(subscription|subscriptions|subscribe|sub|autorenew|auto\s*renew|autorec|recurring|trial|plan)\b",
+            all_norm,
+        ):
+            is_sub = True
+            period = "P1Y" if (price_num is not None and price_num >= 24.99) else "P1M"
+        elif p_hint in ("P1W", "P1M", "P3M", "P6M", "P1Y"):
+            is_sub = True
+            period = p_hint
+        elif is_sub_hint is True:
+            is_sub = True
+            period = "P1Y" if (price_num is not None and price_num >= 24.99) else "P1M"
+        else:
+            period = "one_time"
+            is_sub = False
 
-    out: Dict[str, Any] = {"title": t_clean, "price": p_clean, "is_subscription": is_sub}
+    out: Dict[str, Any] = {"title": t_clean, "price": p_clean, "is_subscription": is_sub, "period": period}
     if price_num is not None:
         out["price_num"] = price_num
-    if period is not None:
-        out["period"] = period
+    if s_clean:
+        out["sku"] = s_clean
     return out
 
 
@@ -1372,12 +1469,9 @@ def _parse_mzstore_product_dv(
             m_offer = re.search(r"offerName=([^&]+)", buy_params)
             m_adam = re.search(r"salableAdamId=(\d+)", buy_params)
             offer_sku = urllib.parse.unquote(m_offer.group(1)) if m_offer else ""
-            tier = _enrich_iap_tier(f"{nm} {offer_sku}".strip(), pr)
-            tier["title"] = nm
+            tier = _enrich_iap_tier(nm, pr, sku=offer_sku)
             if m_adam:
                 tier["iap_id"] = m_adam.group(1)
-            if offer_sku:
-                tier["sku"] = offer_sku
             dedup_iaps.append(tier)
 
     if not dedup_iaps:

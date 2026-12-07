@@ -732,6 +732,32 @@ class RadarDB:
             else None
         )
 
+        langs_json = (
+            json.dumps(app["languages"], ensure_ascii=False)
+            if "languages" in app and app["languages"] is not None
+            else None
+        )
+        lang_cnt = (
+            int(app["language_count"])
+            if "language_count" in app and app["language_count"] is not None
+            else (len(app["languages"]) if "languages" in app and isinstance(app["languages"], list) else None)
+        )
+        missing_loc_json = (
+            json.dumps(app["missing_tier1_locales"], ensure_ascii=False)
+            if "missing_tier1_locales" in app and app["missing_tier1_locales"] is not None
+            else None
+        )
+        dl_price = (
+            float(app["download_price"])
+            if "download_price" in app and app["download_price"] is not None
+            else None
+        )
+        rc_val = (
+            int(app["rating_count"])
+            if "rating_count" in app and app["rating_count"] is not None
+            else None
+        )
+
         self.conn.execute(
             """
             INSERT INTO apps (
@@ -828,11 +854,11 @@ class RadarDB:
                 app.get("primary_genre_id"),
                 genres_json,
                 genre_ids_json,
-                app.get("download_price", 0.0),
+                dl_price,
                 app.get("formatted_price"),
                 app.get("currency"),
                 app.get("rating"),
-                app.get("rating_count", 0),
+                rc_val,
                 app.get("current_version_rating"),
                 app.get("current_version_rating_count"),
                 app.get("release_date"),
@@ -856,9 +882,9 @@ class RadarDB:
                 tv_ss_json,
                 app.get("description"),
                 app.get("release_notes"),
-                json.dumps(app.get("languages", []), ensure_ascii=False),
-                app.get("language_count", 0),
-                json.dumps(app.get("missing_tier1_locales", []), ensure_ascii=False),
+                langs_json,
+                lang_cnt,
+                missing_loc_json,
                 app.get("store_url"),
                 raw_lookup_json,
                 now,

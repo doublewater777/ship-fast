@@ -525,7 +525,7 @@ export function analyzeTrackReplicability(
   const isCrowded = Boolean(task?.is_vibe_coding_crowded) || cloneCount >= 5;
   const painTargets = Number(task?.pain_target_count || 0);
   const missingLocaleAvg = Number(task?.top5_missing_locale_avg || 0);
-  const mrrMid = Number(task?.market_estimate?.mrr_mid || 0);
+  const totalRevMid = Number(task?.market_estimate?.total_monthly_revenue_mid || 0);
   const monetizedCount = top5.filter(
     (c) => c?.has_iap_badge || (c?.iap_tiers?.length || 0) > 0 || Number(c?.download_price || 0) > 0
   ).length;
@@ -552,13 +552,13 @@ export function analyzeTrackReplicability(
     (c) => Boolean(c?.revenue_estimate?.has_subscription)
   ).length;
   const subMrrMid = Number(
-    task?.market_estimate?.subscription_mrr_mid ?? mrrMid
+    task?.market_estimate?.subscription_mrr_mid ?? 0
   );
 
   // 1. Market Size (0-100): strictly differentiates $200/mo micro-niches from $30k+/mo real markets
-  const mrrLogScore = mrrMid > 0 ? Math.min(82, Math.log10(Math.max(10, mrrMid)) * 18.5 - 12) : 8;
+  const revLogScore = totalRevMid > 0 ? Math.min(82, Math.log10(Math.max(10, totalRevMid)) * 18.5 - 12) : 8;
   const asaBonus = asaSp >= 65 ? 18 : asaSp >= 55 ? 12 : asaSp >= 40 ? 6 : 0;
-  const marketSizeScore = clamp(mrrLogScore + asaBonus);
+  const marketSizeScore = clamp(revLogScore + asaBonus);
 
   // 2. Entry Feasibility (0-100): barriers, clones, giants, hardware/IP traps
   let entryFeas = 78;
@@ -584,7 +584,7 @@ export function analyzeTrackReplicability(
   let monScore = 15 + monetizedCount * 14 + subVerifiedCount * 8;
   if (subMrrMid >= 10000) monScore += 18;
   else if (subMrrMid >= 2500) monScore += 10;
-  else if (mrrMid < 1200) monScore -= 18;
+  else if (totalRevMid < 1200) monScore -= 18;
   const monetizationScore = clamp(monScore);
 
   // 5. Profitability (0-100): on-device zero marginal cost + sustainable unit economics
@@ -645,7 +645,7 @@ export function analyzeTrackReplicability(
     repScore -= 8;
     trapWarnings.push(`近期已有 ${cloneCount} 款新包试水，需靠差异化痛点切入避免同质化`);
   }
-  if (monetizedCount === 0 && mrrMid < 1200) {
+  if (monetizedCount === 0 && totalRevMid < 1200) {
     repScore -= 16;
     trapWarnings.push("前排竞品普遍未验证内购订阅付费，用户付费意愿存疑");
   }

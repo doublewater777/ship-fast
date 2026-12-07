@@ -204,7 +204,7 @@ export function TrackArenaPanel({
               <ProvenanceBadge tier="estimated" hint="基于模型测算的 Top-5 竞品营收/下载份额平方和计算" />
             </span>
             <span className="font-mono font-bold text-foreground tabular-nums">
-              HHI {conc.hhi_index || 0} · 榜首占 {conc.top1_mrr_share_pct || 0}%
+              HHI {conc.hhi_index || 0} · 榜首占 {conc.top1_revenue_share_pct || 0}%
             </span>
           </div>
           <div className="text-xs font-semibold">{conc.structure_label}</div>
@@ -238,8 +238,8 @@ export function TrackArenaPanel({
               <div className="truncate text-xs font-semibold">
                 #{conc.primary_snipe_target.rank}{" "}
                 {conc.primary_snipe_target.name}
-                {conc.primary_snipe_target.mrr_mid > 0
-                  ? ` (${formatCompactUsd(conc.primary_snipe_target.mrr_mid)}/月)`
+                {conc.primary_snipe_target.total_monthly_revenue_mid > 0
+                  ? ` (${formatCompactUsd(conc.primary_snipe_target.total_monthly_revenue_mid)}/月)`
                   : ""}
               </div>
               <Button
@@ -470,7 +470,7 @@ export function TrackArenaPanel({
             <thead>
               <tr className="border-b border-border bg-muted/45 text-[10.5px] font-medium text-muted-foreground">
                 <th className="py-2 pl-3.5 pr-2">Top-5 竞品</th>
-                <th className="py-2 px-2 text-right">份额 / MRR</th>
+                <th className="py-2 px-2 text-right">份额 / 月总收入</th>
                 <th className="py-2 px-2 text-right">日均增评</th>
                 <th className="py-2 px-2 text-center">口碑健康</th>
                 <th className="py-2 px-2 text-center">迭代鲜度</th>
@@ -517,8 +517,8 @@ export function TrackArenaPanel({
 
                     <td className="py-2 px-2 text-right font-mono tabular-nums">
                       <div className="font-semibold text-emerald-700 dark:text-emerald-400">
-                        {c.revenue_estimate?.mrr_mid > 0
-                          ? formatCompactUsd(c.revenue_estimate.mrr_mid)
+                        {c.revenue_estimate?.total_monthly_revenue_mid > 0
+                          ? formatCompactUsd(c.revenue_estimate.total_monthly_revenue_mid)
                           : "-"}
                       </div>
                       <div className="text-[10px] text-muted-foreground">

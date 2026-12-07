@@ -194,6 +194,63 @@ class ScannerResumeTest(unittest.TestCase):
             self.assertGreater(summary["top_opportunities"][0]["opportunity_score"], 75.0)
             db.close()
 
+    def test_iap_classification_and_chart_zero_protection(self) -> None:
+        from radar.sources import _enrich_iap_tier
+
+        wh = _enrich_iap_tier("Remove Ads", "$1.99", sku="com.lveecode.hourstracker.buy_premium")
+        self.assertFalse(wh["is_subscription"])
+        self.assertEqual(wh["period"], "one_time")
+
+        dm = _enrich_iap_tier("Decibel Meter Premium", "$4.99", sku="com.ashlogic.buy.noads")
+        self.assertFalse(dm["is_subscription"])
+        self.assertEqual(dm["period"], "one_time")
+
+        vc = _enrich_iap_tier("60 Minutes", "$2.99", sku="com.app.video_compressor_product_one")
+        self.assertFalse(vc["is_subscription"])
+        self.assertEqual(vc["period"], "one_time")
+
+        tp = _enrich_iap_tier("Pro Upgrade", "$89.99", sku="com.teleprompter.pro.6months")
+        self.assertTrue(tp["is_subscription"])
+        self.assertEqual(tp["period"], "P6M")
+
+        wk = _enrich_iap_tier("Monthly Pro - 7 Days Free Trial", "$9.99", sku="pro_1m_t20_1w")
+        self.assertTrue(wk["is_subscription"])
+        self.assertEqual(wk["period"], "P1M")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = RadarDB(os.path.join(tmp, "chart_guard.sqlite"))
+            db.upsert_app_metadata(
+                {
+                    "app_id": "763638165",
+                    "name": "IPVanish",
+                    "rating": 4.6,
+                    "rating_count": 104394,
+                    "languages": ["EN", "DE", "JA"],
+                    "language_count": 3,
+                    "missing_tier1_locales": ["FR", "ES", "ZH"],
+                    "download_price": 0.0,
+                },
+                country="US",
+            )
+            db.upsert_chart_apps(
+                [{"app_id": "763638165", "name": "IPVanish"}],
+                chart_ranks={"763638165": 12},
+                chart_type="Utilities:topfreeapplications",
+                country="US",
+            )
+            row = db.conn.execute(
+                "SELECT rating_count, language_count, best_chart_rank FROM apps WHERE app_id='763638165' AND country='US'"
+            ).fetchone()
+            self.assertEqual(row["rating_count"], 104394)
+            self.assertEqual(row["language_count"], 3)
+            self.assertEqual(row["best_chart_rank"], 12)
+            snap = db.conn.execute(
+                "SELECT rating_count, chart_rank FROM app_snapshots WHERE app_id='763638165' AND country='US'"
+            ).fetchone()
+            self.assertIsNone(snap["rating_count"])
+            self.assertEqual(snap["chart_rank"], 12)
+            db.close()
+
 
 if __name__ == "__main__":
     unittest.main()

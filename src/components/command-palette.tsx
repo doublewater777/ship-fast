@@ -218,7 +218,7 @@ export function CommandPalette({
                     className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-accent cursor-pointer"
                   >
                     <TrendingUp className="size-3.5 text-emerald-500 shrink-0" />
-                    <span>💰 筛选高现金流赛道 (Top5 MRR ≥$25k)</span>
+                    <span>💰 筛选高现金流赛道 (Top5 月总收入 ≥$25k)</span>
                   </button>
                   <button
                     type="button"
@@ -334,12 +334,12 @@ export function CommandPalette({
                       </button>
 
                       <div className="flex items-center gap-1.5 shrink-0">
-                        {it.market_estimate?.mrr_mid > 0 ? (
+                        {it.market_estimate?.total_monthly_revenue_mid > 0 ? (
                           <Badge
                             variant="emerald"
                             className="font-mono text-[10px] tabular-nums"
                           >
-                            {formatCompactUsd(it.market_estimate.mrr_mid)}/mo
+                            {formatCompactUsd(it.market_estimate.total_monthly_revenue_mid)}/mo
                           </Badge>
                         ) : null}
                         <button

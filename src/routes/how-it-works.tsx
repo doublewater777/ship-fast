@@ -402,7 +402,7 @@ function HowItWorksPage() {
                         </div>
                       </td>
                       <td className="px-2 py-2.5 text-right font-mono tabular-nums text-muted-foreground">
-                        <div>{formatCompactUsd(row.est_mrr_mid)}/月</div>
+                        <div>{formatCompactUsd(row.est_total_monthly_revenue_mid)}/月</div>
                         <div className="text-[10px] text-muted-foreground/80">
                           {row.est_onetime_monthly_revenue_mid > 0
                             ? `订 ${formatCompactUsd(row.est_subscription_mrr_mid)} + 买断 ${formatCompactUsd(row.est_onetime_monthly_revenue_mid)}`
@@ -411,7 +411,7 @@ function HowItWorksPage() {
                       </td>
                       <td className="px-2 py-2.5 text-right font-mono tabular-nums">
                         <div className="font-semibold text-emerald-700 dark:text-emerald-400">
-                          {formatCompactUsd(row.global_est_mrr_mid)}/月
+                          {formatCompactUsd(row.global_est_total_monthly_revenue_mid)}/月
                         </div>
                         <div className="text-[10px] text-muted-foreground">
                           比值 {row.ratio}x

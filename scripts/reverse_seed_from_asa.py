@@ -73,6 +73,8 @@ REVERSE_ASA_BRAND_BLOCK_RE = re.compile(
     r"shazam|bandlab|simply\s+guitar|yousician|ultimate\s+guitar|fender|smule|"
     r"hard\s+rock|draftkings|fanduel|betmgm|bet365|caesars|\bbet\b|casino|poker|slots|"
     r"passport\s+parking|parkmobile|paybyphone|spothero|pic\s+collage|voice\s+memo|voice\s+memos|"
+    r"lego|2k|2k25|2k26|nba|nfl|mlb|nhl|fifa|ea\s+sports|turbo\s*tax|chronometer|freedom\s+mortgage|"
+    r"invoice\s+fly|invoice\s+simple|joist|jobber|housecall\s+pro|"
     r"bible|quran|roblox|minecraft|fortnite|pokemon|wordle|sudoku|solitaire|chess)\b"
     r"|[:–—©®™!+]|&|\bapp\s+store\b|\blogin\b|\bportal\b)",
     re.I,
