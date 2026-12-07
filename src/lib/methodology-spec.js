@@ -11,6 +11,11 @@
  * so any founder, investor, or reviewer can inspect and challenge any step of the pipeline.
  */
 
+import {
+  CALIBRATION_BENCHMARKS,
+  CALIBRATION_SUMMARY,
+} from "./calibration-benchmarks.js";
+
 export const PROVENANCE_TIERS = {
   official: {
     id: "official",
@@ -225,11 +230,11 @@ export const SCORING_FORMULAS = {
     confidence: "medium",
     codeRef: "src/lib/revenue-estimator.js::estimateAppRevenue",
     formula:
-      "月下载 = 65%×(L4近30天文字评论×250) + 35%×(总评分数/上架月数×38×老龄衰减)，并取美区免费/付费榜幂律底线；MRR = 月下载 × 付费转化率(2.8%) × 等效月单价 × 续费乘数(2.4x)，若上畅销榜则 45%/55% 融合畅销榜曲线",
+      "美区月下载 = 65%×(L4近30天文字评论×250) + 35%×(总评分数/上架月数×55×断更衰减)，并取美区免费/付费榜幂律底线；美区 MRR = 月下载 × 付费转化率(3.0%) × 等效月单价 × 在网续费乘数(8.0x)，若上畅销榜则 45%/55% 融合畅销榜曲线（全球 iOS 参考约 ×2.1x 美区）",
     assumptions: [
-      "评下载比：1 条文字评论 ≈ 250 次下载（0.4% 留评率）；1 个星级评分 ≈ 38 次下载（2.6% 评分率），上架 >3 年老品乘以 0.58 衰减系数",
+      "评下载比：1 条文字评论 ≈ 250 次下载（0.4% 留评率）；1 个星级评分 ≈ 55 次下载（~1.8% 评分率）；仅对断更 ≥180 天的废弃包乘 0.55–0.78 衰减（不误伤持续增长的活跃老品）",
       "等效月单价优先级：① L5 实测 IAP 订阅档位中位数（周×4.33 / 年÷12 / 买断÷12）→ ② L3 付费买断价 → ③ 仅含 IAP 徽章时回退品类基准（Utilities $4.99 / Productivity $6.49 / Photo $6.99 / Health $7.99）→ ④ 无内购记 $0",
-      "订阅漏斗：默认下载转付费 2.8%（RevenueCat 工具类行业中位数）× 在网续费乘数 2.4x；支持在详情页通过滑块实时覆盖所有假设并切换 Apple 0% / 15% / 30% 抽成",
+      "订阅漏斗：默认下载转付费 3.0%（RevenueCat 工具类行业中位数）× 在网续费乘数 8.0x（按 60% 年订 11 个月 + 40% 月订 3.5 个月加权，经 9 款公开流水 App 校准）；详情页滑块可实时覆盖全部假设",
       "置信区间：含 L5 实测内购或畅销榜锚点给 ±38%（高确信度）；仅评分数+类目基准给 ±50%（中确信度）；缺内购信息标低确信度",
     ],
     blindSpots: [
@@ -310,6 +315,10 @@ export function buildMethodologyPayload(liveStats = null, liveHealth = null) {
     pipeline_stages: PIPELINE_STAGES,
     scoring_formulas: SCORING_FORMULAS,
     known_blind_spots: KNOWN_BLIND_SPOTS,
+    ground_truth_calibration: {
+      summary: CALIBRATION_SUMMARY,
+      benchmarks: CALIBRATION_BENCHMARKS,
+    },
     live_telemetry: liveStats || liveHealth
       ? {
           done_tracks:

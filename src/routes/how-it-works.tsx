@@ -13,16 +13,24 @@ import {
   Cpu,
   Database,
   ExternalLink,
+  Flag,
+  Scale,
   Search,
+  ShieldAlert,
   ShieldCheck,
   Terminal,
 } from "lucide-react";
 import { toast } from "sonner";
+import { buildMetaAdLibraryUrl } from "@/components/metric-audit-tooltip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
+import {
+  CALIBRATION_BENCHMARKS,
+  CALIBRATION_SUMMARY,
+} from "@/lib/calibration-benchmarks.js";
 import {
   CONFIDENCE_LEVELS,
   KNOWN_BLIND_SPOTS,
@@ -31,22 +39,43 @@ import {
   SCORING_FORMULAS,
 } from "@/lib/methodology-spec.js";
 import { MCP_RESOURCES, MCP_TOOLS } from "@/lib/mcp-server.js";
+import { formatCompactCount, formatCompactUsd } from "@/lib/revenue-estimator.js";
 
 const loadMethodologyTelemetry = createServerFn({ method: "GET" }).handler(
   async () => {
     try {
       const cf = await import("cloudflare:workers");
-      const { getStatsData, getWorkerHealthData, resolveRadarEnv } =
-        await import("../lib/radar-service.js");
+      const {
+        getOpportunitiesData,
+        getStatsData,
+        getWorkerHealthData,
+        resolveRadarEnv,
+      } = await import("../lib/radar-service.js");
       const resolved = resolveRadarEnv(cf.env);
       const country = String((resolved as any)?.DEFAULT_COUNTRY || "US").toUpperCase();
-      const [stats, health] = await Promise.all([
+      const [stats, health, dGradeRes] = await Promise.all([
         getStatsData(resolved, country).catch(() => null),
         getWorkerHealthData(resolved, country).catch(() => null),
+        getOpportunitiesData(resolved, {
+          country,
+          stage: "SCANNED",
+          replicability: "D",
+          sort: "score_desc",
+        }).catch(() => ({ items: [] })),
       ]);
-      return { stats, health };
+      const rejectedExamples = (dGradeRes?.items || []).slice(0, 6).map((it: any) => ({
+        keyword: it.keyword,
+        category: it.category,
+        opportunity_score: it.opportunity_score,
+        clone_stampede_count: it.clone_stampede_count,
+        grade: it.replicability?.grade || "D",
+        rep_score: it.replicability?.score ?? null,
+        trap_warnings: it.replicability?.trap_warnings || [],
+        summary: it.replicability?.how_they_grew_summary || "",
+      }));
+      return { stats, health, rejectedExamples };
     } catch {
-      return { stats: null, health: null };
+      return { stats: null, health: null, rejectedExamples: [] };
     }
   }
 );
@@ -85,9 +114,10 @@ async function copyText(text: string) {
 
 function HowItWorksPage() {
   const navigate = useNavigate();
-  const { stats, health } = Route.useLoaderData() as {
+  const { stats, health, rejectedExamples = [] } = Route.useLoaderData() as {
     stats: any;
     health: any;
+    rejectedExamples?: any[];
   };
 
   const [verifyAppId, setVerifyAppId] = useState("1498924279");
@@ -204,13 +234,13 @@ function HowItWorksPage() {
 
           <nav className="hidden md:flex items-center gap-1 text-xs">
             {[
+              { href: "#calibration", label: "真实流水校准" },
               { href: "#lineage", label: "采集链路" },
-              { href: "#confidence", label: "确信度标准" },
               { href: "#win-score", label: "评分公式" },
-              { href: "#revenue-model", label: "MRR 模型" },
+              { href: "#rejected", label: "排雷反例" },
               { href: "#blind-spots", label: "已知盲区" },
               { href: "#verifier", label: "现场验真" },
-              { href: "#mcp", label: "MCP 接入" },
+              { href: "#mcp", label: "MCP" },
             ].map((item) => (
               <a
                 key={item.href}
@@ -264,6 +294,149 @@ function HowItWorksPage() {
               <div className="mt-0.5 font-mono text-lg font-bold">{activeAnom}</div>
             </div>
           </div>
+        </section>
+
+        {/* Section 0 (HIGHEST TRUST): Live Ground-Truth Revenue Calibration Benchmark */}
+        <section id="calibration" className="scroll-mt-20 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold flex items-center gap-2">
+                <Scale className="size-4 text-emerald-500" />
+                <span>核心验真：9 款公开真实流水 App 盲测校准表（不遮丑，含高估与低估反例）</span>
+              </h2>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                由开源脚本 <code className="rounded bg-muted px-1 py-0.5">node scripts/calibrate_revenue_model.mjs</code> 实时拉取 Apple 官方 L3 数据并跑生产环境 <code>estimateAppRevenue()</code> 生成（校准日期：{CALIBRATION_SUMMARY.calibrated_at}）。
+              </p>
+            </div>
+            <a
+              href="https://github.com/doublewater777/ship-fast/issues/new?title=%5B%E6%A0%A1%E5%87%86%E8%B4%A8%E7%96%91%5D%20MRR%20%E6%A8%A1%E5%9E%8B%E5%8F%82%E6%95%B0%E5%BB%BA%E8%AE%AE"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-700 dark:text-rose-300 hover:bg-rose-500/20"
+            >
+              <Flag className="size-3.5" />
+              <span>质疑此模型 / 提交新校准样本</span>
+            </a>
+          </div>
+
+          <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.04] p-4 space-y-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="emerald">校准迭代：{CALIBRATION_SUMMARY.model_version}</Badge>
+              <Badge variant="outline">
+                校准前 v1.0 中位比值：{CALIBRATION_SUMMARY.previous_v1_median_ratio}x（系统低估 ~50 倍）
+              </Badge>
+              <Badge variant="blue">
+                校准后 v1.1：{CALIBRATION_SUMMARY.within_3x_count}/{CALIBRATION_SUMMARY.sample_size} 款落入 3x 误差内（命中区间 {CALIBRATION_SUMMARY.exact_hit_count} 款）
+              </Badge>
+            </div>
+            <p className="leading-relaxed text-muted-foreground">
+              {CALIBRATION_SUMMARY.honest_takeaway} {CALIBRATION_SUMMARY.global_factor_note}
+            </p>
+          </div>
+
+          <Card className="overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-border bg-muted/45 text-[11px] text-muted-foreground">
+                    <th className="py-2.5 pl-4 pr-2">公开对照 App（点击核验）</th>
+                    <th className="px-2 py-2.5 text-right">🍏 美区实测评分</th>
+                    <th className="px-2 py-2.5 text-right">公开真实流水</th>
+                    <th className="px-2 py-2.5 text-right">📐 本模型美区估算</th>
+                    <th className="px-2 py-2.5 text-right">📐 全球折算 (×2.1x)</th>
+                    <th className="px-2 py-2.5 text-center">校准结果</th>
+                    <th className="py-2.5 pl-2 pr-4">诚实误差归因（为什么准 / 为什么偏）</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/60">
+                  {CALIBRATION_BENCHMARKS.map((row: any) => (
+                    <tr key={row.key} className="hover:bg-muted/25">
+                      <td className="py-2.5 pl-4 pr-2">
+                        <div className="flex items-center gap-2">
+                          {row.icon_url ? (
+                            <img
+                              src={row.icon_url}
+                              alt=""
+                              loading="lazy"
+                              className="size-7 rounded-md border border-border/60 shrink-0"
+                            />
+                          ) : null}
+                          <div className="min-w-0">
+                            <div className="font-semibold text-foreground truncate max-w-[180px]">
+                              {row.name}
+                            </div>
+                            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                              <a
+                                href={`https://itunes.apple.com/lookup?id=${row.app_id}&country=us`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="underline hover:text-foreground"
+                              >
+                                Apple Lookup
+                              </a>
+                              <span>·</span>
+                              <a
+                                href={buildMetaAdLibraryUrl(row.name, "US")}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="underline hover:text-foreground"
+                              >
+                                Meta 广告库
+                              </a>
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums">
+                        <div>{formatCompactCount(row.apple_rating_count)}</div>
+                        <div className="text-[10px] text-muted-foreground">
+                          {row.apple_rating}★ · {(row.age_days / 365).toFixed(1)}年
+                        </div>
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums">
+                        <div className="font-semibold text-foreground">
+                          {formatCompactUsd(row.disclosed_mrr_usd)}/月
+                        </div>
+                        <div className="text-[10px] text-muted-foreground truncate max-w-[140px] ml-auto" title={row.disclosure_source}>
+                          {row.disclosed_period}
+                        </div>
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums text-muted-foreground">
+                        {formatCompactUsd(row.est_mrr_mid)}/月
+                      </td>
+                      <td className="px-2 py-2.5 text-right font-mono tabular-nums">
+                        <div className="font-semibold text-emerald-700 dark:text-emerald-400">
+                          {formatCompactUsd(row.global_est_mrr_mid)}/月
+                        </div>
+                        <div className="text-[10px] text-muted-foreground">
+                          比值 {row.ratio}x
+                        </div>
+                      </td>
+                      <td className="px-2 py-2.5 text-center">
+                        <Badge
+                          variant={
+                            row.status === "exact_hit" || row.status === "within_2x"
+                              ? "emerald"
+                              : row.status === "within_3x"
+                                ? "blue"
+                                : row.status === "miss_over"
+                                  ? "rose"
+                                  : "amber"
+                          }
+                          className="text-[10px] whitespace-nowrap"
+                        >
+                          {row.statusLabel}
+                        </Badge>
+                      </td>
+                      <td className="py-2.5 pl-2 pr-4 text-[11px] leading-relaxed text-muted-foreground max-w-[280px]">
+                        {row.explanation}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
         </section>
 
         {/* Section 1: End-to-End Data Lineage */}
@@ -565,6 +738,52 @@ function HowItWorksPage() {
             </CardContent>
           </Card>
         </section>
+
+        {/* Section 3.5: Anti-Examples (Rejected D-Grade False Blue Oceans) */}
+        {rejectedExamples.length > 0 ? (
+          <section id="rejected" className="scroll-mt-20 space-y-4">
+            <div>
+              <h2 className="text-lg font-bold flex items-center gap-2">
+                <ShieldAlert className="size-4 text-rose-500" />
+                <span>反例自证：我们真实毙掉了哪些「假蓝海」（D 级避坑样本）</span>
+              </h2>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                如果一个选品系统只吹高分不排雷，它一定不可信。以下是当前线上库里被排雷引擎明确标为 🔴 D 级禁跟的真实赛道与否决原因：
+              </p>
+            </div>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+              {rejectedExamples.map((ex: any) => (
+                <Card key={ex.keyword} className="border-rose-500/25 bg-rose-500/[0.02]">
+                  <CardHeader className="pb-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <a
+                        href={`/opportunity/${encodeURIComponent(ex.keyword)}`}
+                        className="font-semibold text-sm hover:underline truncate"
+                      >
+                        {ex.keyword}
+                      </a>
+                      <Badge variant="rose" className="text-[10px] shrink-0">
+                        🔴 D级禁跟 ({ex.rep_score ?? "—"}分)
+                      </Badge>
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                      {ex.category} · 胜率分 {Number(ex.opportunity_score || 0).toFixed(1)} · 90天新包 {ex.clone_stampede_count || 0}
+                    </div>
+                  </CardHeader>
+                  <CardContent className="text-xs text-muted-foreground space-y-1.5">
+                    {ex.trap_warnings?.length > 0 ? (
+                      <div className="rounded bg-rose-500/10 px-2 py-1.5 text-[11px] text-rose-700 dark:text-rose-300">
+                        <strong>触发硬排雷：</strong>
+                        {ex.trap_warnings.join("；")}
+                      </div>
+                    ) : null}
+                    {ex.summary ? <p className="leading-relaxed">{ex.summary}</p> : null}
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+          </section>
+        ) : null}
 
         {/* Section 4: Known Blind Spots & Invite Critique */}
         <section id="blind-spots" className="scroll-mt-20 space-y-4">

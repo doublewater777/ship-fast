@@ -4,8 +4,10 @@ import {
   AlertTriangle,
   BookOpen,
   Calculator,
+  Clock,
   Database,
   ExternalLink,
+  Flag,
   ShieldCheck,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -32,11 +34,53 @@ export interface MetricAuditSpec {
   confidence: AuditConfidence;
   confidenceReason?: string;
   source: string;
+  capturedAt?: string | null;
   formula?: string;
   inputs?: AuditInputRow[];
   caveat?: string;
   verifyLinks?: AuditVerifyLink[];
   howItWorksHash?: string;
+}
+
+const GITHUB_REPO_URL = "https://github.com/doublewater777/ship-fast";
+
+export function buildMetaAdLibraryUrl(query: string, country = "US") {
+  const q = String(query || "").trim();
+  const cc = String(country || "US").toUpperCase();
+  return `https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=${encodeURIComponent(cc)}&q=${encodeURIComponent(q)}&search_type=keyword_unordered&media_type=all`;
+}
+
+function buildChallengeIssueUrl(audit: MetricAuditSpec) {
+  const title = `[数据/链路质疑] ${audit.title}`;
+  const inputLines = (audit.inputs || [])
+    .map((r) => `- ${r.label}: ${r.value}`)
+    .join("\n");
+  const body = [
+    "### 被质疑的指标 / 结论",
+    `- **标题**: ${audit.title}`,
+    `- **数据血统**: ${audit.tier} | **确信度**: ${audit.confidence}`,
+    `- **数据来源**: ${audit.source}`,
+    audit.capturedAt ? `- **采集时间**: ${audit.capturedAt}` : "",
+    audit.formula ? `- **当前公式**: \`${audit.formula}\`` : "",
+    inputLines ? `\n### 本次页面实时入参\n${inputLines}` : "",
+    "\n### 我发现的问题（请勾选或补充）",
+    "- [ ] 采集链路/原始数据与 Apple 官方商店不一致",
+    "- [ ] 评分权重或筛选阈值不合理",
+    "- [ ] MRR / 下载量估算与已知真实数据偏差过大",
+    "- [ ] 起量归因或排雷结论有误判",
+    "\n### 补充说明 / 反证链接",
+    "<!-- 请贴上你的判断依据或参考链接 -->",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  return `${GITHUB_REPO_URL}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
+}
+
+function formatCapturedDate(raw?: string | null) {
+  if (!raw) return "";
+  const s = String(raw).trim();
+  if (s.length >= 10 && /^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  return s;
 }
 
 const TIER_STYLES: Record<
@@ -153,6 +197,12 @@ export function MetricAuditTooltip({
                   <ShieldCheck className="size-2.5 shrink-0" />
                   {confMeta.label}
                 </span>
+                {formatCapturedDate(audit.capturedAt) ? (
+                  <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                    <Clock className="size-2.5 shrink-0" />
+                    {formatCapturedDate(audit.capturedAt)}
+                  </span>
+                ) : null}
               </div>
               {audit.confidenceReason ? (
                 <p className="text-[11px] leading-relaxed text-muted-foreground">
@@ -242,7 +292,18 @@ export function MetricAuditTooltip({
                   className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition-colors"
                 >
                   <BookOpen className="size-2.5" />
-                  <span>完整链路 & 评分机制</span>
+                  <span>完整链路 & 公式</span>
+                </a>
+                <a
+                  href={buildChallengeIssueUrl(audit)}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[10.5px] font-medium text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 transition-colors"
+                  title="觉得这条结论或公式链路不对？一键带入本次实参开 GitHub Issue 挑错"
+                >
+                  <Flag className="size-2.5" />
+                  <span>质疑/纠错</span>
                 </a>
               </div>
             </div>
@@ -274,6 +335,7 @@ export function buildWinScoreAudit(item: any): MetricAuditSpec {
       "基于 Apple L2/L3/L4 官方实测字段按公开 4 维加权公式计算（非黑盒模型，任意一项入参均可点击验真）。",
     source:
       "Apple iTunes Search Top-20 + Lookup 44 字段 + RSS 1–2★ 差评采样 → radar/scanner.py",
+    capturedAt: item?.updated_at || item?.completed_at || null,
     formula: `需求(${d}/25) + 痛点(${p}/30) + 竞争套利(${c}/25) + 交付安全(${e}/20) = ${total}`,
     inputs: [
       { label: "Top-20 中位评分数 (L3)", value: formatCompactCount(item?.median_rating_count || 0) },
@@ -367,9 +429,10 @@ export function buildMrrAudit(item: any): MetricAuditSpec {
         : conf === "medium"
           ? `Top-5 中 ${l5Count} 款为实测内购价、${benchCount} 款回退类目基准价（区间 ±50%），建议点进详情页用滑块做敏感性检验。`
           : `当前 Top-5 尚未抓全 L5 内购明细或以免费/广告为主，数值仅作下限参考。`,
-    source: "Apple L3 评分数 + L4 30天评论增速 + L2 分类榜 + L5 MZStore IAP → revenue-estimator.js",
+    source: "Apple L3 评分数 + L4 30天评论增速 + L2 分类榜 + L5 MZStore IAP → revenue-estimator.js (v1.1 校准版)",
+    capturedAt: item?.updated_at || null,
     formula:
-      "月下载(L4×250占65% + L3/月×38×衰减占35%) × 转化2.8% × 等效月价 × 续费2.4x（上畅销榜则融合榜单曲线）",
+      "美区月下载(L4×250占65% + L3/月×55×断更衰减占35%) × 转化3.0% × 等效月价 × 在网续费8.0x（见 /how-it-works 校准表）",
     inputs: [
       { label: "Top-5 L5 实测定价覆盖", value: `${l5Count} / ${top5.length || 5} 款` },
       { label: "类目基准回退 / 免费未验", value: `${benchCount} 基准 · ${Math.max(0, (top5.length || 5) - l5Count - benchCount)} 免费/待抓` },
@@ -404,6 +467,7 @@ export function buildAsaAudit(item: any): MetricAuditSpec {
       ? "100% 来自 Apple Ads Platform API v1（ES256 JWT 官方认证接口）原始返回的 Search Popularity，零估算。"
       : "该长尾词未出现在美区头部官方热词返回集内，系统拒绝伪造热度分，保持为空值。",
     source: "Apple Ads Platform API v1 (/searchterms · US Storefront)",
+    capturedAt: item?.asa_fetched_at || null,
     formula: hasOfficial
       ? "Apple 官方对数标度 Search Popularity (5–100)，SP≥55 属高搜索意图流量词"
       : "无官方返回值时不插值、不猜数，直接显示未匹配",
@@ -528,20 +592,21 @@ export function buildCompetitorMrrAudit(
           ? "已获取评分数与定价基准，但缺少部分 L4/L5 强锚点，置信区间 ±50%。"
           : "缺少付费定价或评论样本极少，数值仅供参考。",
     source: `使用信号：${(est?.signals_used || []).join(" + ") || "L3 基础元数据"}`,
+    capturedAt: comp?.updated_at || comp?.web_fetched_at || null,
     formula:
-      "月下载 × 转化率 × 等效月价 × 续费乘数（可在页面上方估值模拟器拖动滑块实时重算）",
+      "美区月下载 × 转化率(3.0%) × 等效月价 × 在网续费乘数(8.0x)（可在页面上方模拟器自由改假设）",
     inputs: [
       { label: "估算月下载区间", value: `${formatCompactCount(est?.monthly_downloads_low)}–${formatCompactCount(est?.monthly_downloads_high)}` },
       { label: "定价来源", value: priceSourceLabel[est?.price_source] || String(est?.price_source || "—") },
       { label: "等效月单价", value: est?.effective_monthly_price_usd ? `$${est.effective_monthly_price_usd}/月` : "$0" },
       { label: "实测总评分 / 上架天数", value: `${formatCompactCount(comp?.rating_count || 0)} 评 · ${comp?.age_days ?? "—"} 天` },
     ],
-    caveat: "不含广告收入与 Web 端收费；点击下方官方链接可直接核对该 App 的真实评分数与商店页内购。",
+    caveat: "不含广告收入与 Web 端收费；点击下方官方链接可直查 Apple 原始接口与 Meta 官方在投广告库。",
     verifyLinks: aid
       ? [
           { label: "App Store 官方页", href: `https://apps.apple.com/${cc}/app/id${aid}` },
           { label: "Apple Lookup API", href: `https://itunes.apple.com/lookup?id=${aid}&country=${cc}` },
-          { label: "Apple 评论 RSS", href: `https://itunes.apple.com/${cc}/rss/customerreviews/id=${aid}/sortBy=mostRecent/json` },
+          { label: "Meta 官方广告库", href: buildMetaAdLibraryUrl(comp?.name || comp?.seller_name || aid, country) },
         ]
       : [],
     howItWorksHash: "revenue-model",
@@ -577,6 +642,7 @@ export function buildAnomalyAudit(item: any, country = "US"): MetricAuditSpec {
       ? [
           { label: "App Store 官方页", href: `https://apps.apple.com/${cc}/app/id${aid}` },
           { label: "Apple Lookup JSON", href: `https://itunes.apple.com/lookup?id=${aid}&country=${cc}` },
+          { label: "Meta 广告库核验", href: buildMetaAdLibraryUrl(item?.name || item?.seller_name || aid, country) },
         ]
       : [],
     howItWorksHash: "anomalies",
@@ -608,6 +674,7 @@ export function buildAcquisitionAudit(item: any, country = "US"): MetricAuditSpe
       ? [
           { label: "App Store 官方页", href: `https://apps.apple.com/${cc}/app/id${aid}` },
           { label: "Apple Lookup JSON", href: `https://itunes.apple.com/lookup?id=${aid}&country=${cc}` },
+          { label: "Meta 广告库核验", href: buildMetaAdLibraryUrl(item?.name || item?.seller_name || aid, country) },
         ]
       : [],
     howItWorksHash: "revenue-model",

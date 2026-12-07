@@ -13,9 +13,9 @@
 
 export const DEFAULT_ESTIMATOR_PARAMS = {
   downloadsPerWrittenReview: 250, // ~0.4% of iOS downloaders leave a written review
-  downloadsPerRating: 38,         // ~2.6% of iOS downloaders tap a star rating
-  conversionRatePct: 2.8,         // ~2.8% download-to-paid (RevenueCat utility median)
-  renewalMultiplier: 2.4,         // Active recurring subscription base / new monthly cohorts
+  downloadsPerRating: 55,         // ~1.8% of iOS downloaders tap a star rating (calibrated vs public MRR set)
+  conversionRatePct: 3.0,         // ~3.0% download-to-paid (RevenueCat utility median)
+  renewalMultiplier: 8.0,         // Active recurring sub base / new monthly paid cohorts (60% annual + 40% monthly blended)
   appleFeeMode: "gross",          // "gross" (0%) | "net_15" (15% Small Business) | "net_30" (30%)
 };
 
@@ -145,10 +145,14 @@ export function estimateAppRevenue(app, overrides = {}) {
     signalsUsed.push("L4近30天评论增速");
   }
 
-  // 2. L3 lifetime rating count velocity (with gentle age decay for multi-year apps)
-  const ageDecay = ageDays > 1095 ? 0.58 : ageDays > 365 ? 0.78 : 1.0;
+  // 2. L3 lifetime rating count velocity (decay ONLY for stale/abandoned apps, not actively growing 3+ yr apps)
+  const staleDays =
+    app?.days_since_update !== null && app?.days_since_update !== undefined
+      ? Number(app.days_since_update)
+      : 30;
+  const staleDecay = staleDays >= 365 ? 0.55 : staleDays >= 180 ? 0.78 : 1.0;
   const dlFromRatings =
-    ratingCount > 0 ? (ratingCount / ageMonths) * cfg.downloadsPerRating * ageDecay : 0;
+    ratingCount > 0 ? (ratingCount / ageMonths) * cfg.downloadsPerRating * staleDecay : 0;
   if (dlFromRatings > 0) {
     signalsUsed.push("L3评分数与上架天数");
   }

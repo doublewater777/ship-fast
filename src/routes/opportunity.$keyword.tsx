@@ -29,6 +29,7 @@ import {
 import {
   MetricAuditTooltip,
   buildCompetitorMrrAudit,
+  buildMetaAdLibraryUrl,
   buildMrrAudit,
   buildSignalAudit,
   buildWinScoreAudit,
@@ -949,8 +950,8 @@ function OpportunityDetailPage() {
                     <Slider
                       ariaLabel="订阅在网续费乘数"
                       min={1.0}
-                      max={4.5}
-                      step={0.1}
+                      max={15.0}
+                      step={0.5}
                       value={estParams.renewalMultiplier}
                       onValueChange={(v) =>
                         setEstParams((prev) => ({
@@ -1150,12 +1151,12 @@ function OpportunityDetailPage() {
                                     <ExternalLink className="size-2.5" />
                                   </a>
                                   <a
-                                    href={`https://itunes.apple.com/us/rss/customerreviews/id=${c.app_id}/sortBy=mostRecent/json`}
+                                    href={buildMetaAdLibraryUrl(c.name || c.seller_name || String(c.app_id), "US")}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="inline-flex items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground hover:text-foreground hover:bg-accent"
+                                    className="inline-flex items-center gap-1 rounded border border-blue-500/30 bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 dark:text-blue-300 hover:bg-blue-500/20"
                                   >
-                                    <span>核对 RSS 评论</span>
+                                    <span>查 Meta 广告库</span>
                                     <ExternalLink className="size-2.5" />
                                   </a>
                                   <MetricAuditTooltip audit={buildCompetitorMrrAudit(c, est)}>

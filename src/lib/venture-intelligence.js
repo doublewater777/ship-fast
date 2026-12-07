@@ -241,8 +241,8 @@ export function buildVentureThesis(detail, liveMarket, estParams = {}) {
   const recAnnual = Number((Math.round(recMonthly * 7.2) - 0.01).toFixed(2));
   const recLifetime = Number((Math.round(recAnnual * 2.3) - 0.01).toFixed(2));
 
-  const convPct = Number(estParams?.conversionRatePct || 2.8);
-  const renewalMult = Number(estParams?.renewalMultiplier || 2.4);
+  const convPct = Number(estParams?.conversionRatePct || 3.0);
+  const renewalMult = Number(estParams?.renewalMultiplier || 8.0);
   const appleNetFactor = 0.85; // Apple Small Business Program (<$1M/yr = 15% commission)
 
   // Blended 12-month Net LTV per newly acquired paying user
