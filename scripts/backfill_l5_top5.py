@@ -1,32 +1,11 @@
 #!/usr/bin/env python3
 """
 Batch Backfill L5 Rich Store Data (IAP Subscription Tiers, Subtitles & 1–5★ Histograms)
-for Top-5 Competitors across High-Score DONE Opportunities, then Sync Local Cloudflare D1.
-
-Features:
-  - Deduplicates Top-N (default 5) ranked competitors across DONE keywords ordered by
-    `opportunity_score DESC` (~801 unique apps across all 224 DONE opportunities).
-  - Resumable & Ctrl+C safe: automatically skips apps that already have `web_fetched_at`
-    (or pass `--force` to re-fetch everything).
-  - Dual-engine L5 pipeline:
-      1) Batch `amp-api-edge.apps.apple.com` (15 apps/request) when an AMP Bearer token is available;
-      2) Concurrent `ThreadPoolExecutor` (`--workers 6`) over `apps.apple.com/us/app/id<id>`
-         `<script id="serialized-server-data">` 2.2 MB SSR JSON with automatic rate-limit cooldown.
-  - Zero-Discard Storage:
-      * Writes structured `iap_tiers_json`, `has_iap_badge`, `subtitle`, `promotional_text`,
-        `rating_histogram_json` (1★..5★), `version_history_json`, `privacy_types_json`,
-        `similar_apps_json`, `more_by_developer_json`, `featured_reviews_json`, `capabilities_json`,
-        and developer/privacy URLs into `data/radar.sqlite`.
-      * Archives verbatim `raw_web` JSON compressed into `data/r2_cache/apps/<CC>/<app_id>/web.json.gz`
-        (and optionally inline in SQLite with `--inline-raw-web`), keeping `radar.sqlite` fast.
-  - Auto-syncs local Miniflare D1 (`.wrangler/state/v3/d1/...`) via `seed_local_miniflare_d1.py`
-    so `http://localhost:5173` updates live without restarting `npm run dev`.
+for Top Competitors across DONE Opportunities, then Sync Local & Remote Cloudflare D1.
 
 Usage:
-  python3 scripts/backfill_l5_top5.py                       # Backfill all DONE Top-5 apps + sync D1
-  python3 scripts/backfill_l5_top5.py --min-score 60        # Only DONE keywords with score >= 60
-  python3 scripts/backfill_l5_top5.py --limit-apps 30       # Quick test batch of 30 apps
-  python3 scripts/backfill_l5_top5.py --workers 8 --force   # Re-fetch all with 8 threads
+  python3 scripts/backfill_l5_top5.py --asa-only --top-n 6 --export-d1-sql /tmp/l5_d1_delta
+  python3 scripts/backfill_l5_top5.py --keywords "decibel meter,passport photo,video compressor"
 """
 
 from __future__ import annotations
@@ -40,6 +19,7 @@ import signal
 import subprocess
 import sys
 import time
+import urllib.parse
 from typing import Any, Dict, List, Optional, Tuple
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -48,15 +28,14 @@ if REPO_ROOT not in sys.path:
 
 from radar.db import RadarDB  # noqa: E402
 from radar.sources import (  # noqa: E402
+    CATALOG_EXTEND_FIELDS,
+    CATALOG_INCLUDE_RELATIONS,
     RateLimitHTTPError,
     _http_get,
     _parse_amp_catalog_item,
-    CATALOG_EXTEND_FIELDS,
-    CATALOG_INCLUDE_RELATIONS,
     fetch_single_app_ssr,
     get_amp_bearer_token,
 )
-import urllib.parse  # noqa: E402
 
 
 def select_target_apps(
@@ -67,16 +46,43 @@ def select_target_apps(
     top_n_per_kw: int = 5,
     force: bool = False,
     limit_apps: Optional[int] = None,
+    asa_only: bool = False,
+    keywords_filter: Optional[List[str]] = None,
 ) -> Tuple[int, List[Dict[str, Any]]]:
-    """Return `(matched_keyword_count, deduplicated_target_app_dicts)` ordered by highest opportunity score."""
+    """Return `(matched_keyword_count, deduplicated_target_app_dicts)` ordered by ASA SP or opportunity score."""
     cc = country.upper()
-    kw_sql = """
-        SELECT keyword, opportunity_score
-        FROM keyword_tasks
-        WHERE country = ? AND stage = 'DONE' AND COALESCE(opportunity_score, 0) >= ?
-        ORDER BY opportunity_score DESC, seed_order ASC
-    """
+    kt_cols = {
+        r["name"] for r in db.conn.execute("PRAGMA table_info(keyword_tasks)").fetchall()
+    }
+    has_asa_col = "asa_popularity" in kt_cols
+
+    where_clauses = ["country = ?", "stage = 'DONE'", "COALESCE(opportunity_score, 0) >= ?"]
     params: List[Any] = [cc, float(min_score)]
+
+    if asa_only:
+        if not has_asa_col:
+            return 0, []
+        where_clauses.append("asa_popularity IS NOT NULL")
+
+    if keywords_filter:
+        cleaned_kws = [k.strip().lower() for k in keywords_filter if k.strip()]
+        if cleaned_kws:
+            ph = ", ".join(["?"] * len(cleaned_kws))
+            where_clauses.append(f"LOWER(keyword) IN ({ph})")
+            params.extend(cleaned_kws)
+
+    order_clause = (
+        "asa_popularity DESC, opportunity_score DESC, seed_order ASC"
+        if (asa_only and has_asa_col)
+        else "opportunity_score DESC, seed_order ASC"
+    )
+    asa_sel = "asa_popularity" if has_asa_col else "NULL AS asa_popularity"
+    kw_sql = f"""
+        SELECT keyword, opportunity_score, {asa_sel}
+        FROM keyword_tasks
+        WHERE {' AND '.join(where_clauses)}
+        ORDER BY {order_clause}
+    """
     if top_keywords is not None and top_keywords > 0:
         kw_sql += " LIMIT ?"
         params.append(int(top_keywords))
@@ -121,6 +127,7 @@ def select_target_apps(
                     "name": ar["name"] or aid,
                     "first_keyword": kw,
                     "first_kw_score": round(float(kr["opportunity_score"] or 0.0), 1),
+                    "asa_popularity": kr["asa_popularity"],
                 }
             )
             if limit_apps is not None and len(targets) >= int(limit_apps):
@@ -129,7 +136,9 @@ def select_target_apps(
     return len(kw_rows), targets
 
 
-def archive_raw_web_gzip(cache_root: str, country: str, app_id: str, raw_web: Any) -> Optional[str]:
+def archive_raw_web_gzip(
+    cache_root: str, country: str, app_id: str, raw_web: Any
+) -> Optional[str]:
     """Persist verbatim 2 MB Apple SSR/Catalog JSON compressed on disk for R2 upload."""
     if raw_web is None:
         return None
@@ -187,6 +196,84 @@ def try_amp_batch(
     return out
 
 
+def export_enriched_apps_d1_sql(
+    db: RadarDB, app_ids: List[str], country: str, out_dir: str
+) -> List[str]:
+    """Write <70KB Cloudflare D1 SQL delta chunks for newly L5-enriched apps & app_relations."""
+    from scripts.export_to_cloudflare import SqlChunkWriter, _sql_lit
+
+    clean_ids = sorted({str(a).strip() for a in app_ids if str(a).strip()})
+    if not clean_ids:
+        return []
+    cc = country.upper()
+    writer = SqlChunkWriter(out_dir)
+
+    app_cols = [
+        "app_id", "country", "bundle_id", "name", "censored_name", "subtitle",
+        "promotional_text", "artist_id", "seller_name", "artist_name",
+        "artist_view_url", "seller_url", "support_url", "privacy_policy_url",
+        "primary_genre", "primary_genre_id", "genres_json", "genre_ids_json",
+        "download_price", "formatted_price", "currency", "rating", "rating_count",
+        "current_version_rating", "current_version_rating_count", "release_date",
+        "age_days", "last_updated", "days_since_update", "version",
+        "minimum_os_version", "file_size_bytes", "content_advisory_rating",
+        "advisories_json", "supported_devices_json", "features_json",
+        "is_game_center_enabled", "is_vpp_licensed", "artwork_palette_json",
+        "icon_url_60", "icon_url_100", "icon_url_512", "screenshot_urls_json",
+        "ipad_screenshot_urls_json", "appletv_screenshot_urls_json",
+        "video_previews_json", "description", "release_notes", "chart_summary",
+        "languages_json", "language_count", "missing_tier1_locales_json",
+        "store_url", "has_iap_badge", "iap_tiers_json", "chart_position_json",
+        "version_history_json", "privacy_types_json", "rating_histogram_json",
+        "similar_apps_json", "more_by_developer_json", "in_app_events_json",
+        "editorial_items_json", "featured_reviews_json", "capabilities_json",
+        "written_reviews_last_30d", "est_monthly_written_reviews",
+        "low_star_sample_count", "best_chart_rank", "best_chart_type",
+        "has_raw_lookup", "has_raw_chart", "has_raw_web",
+        "r2_lookup_key", "r2_chart_key", "r2_web_key",
+        "deep_fetched_at", "web_fetched_at", "updated_at",
+    ]
+    ph = ", ".join(["?"] * len(clean_ids))
+    rows = db.conn.execute(
+        f"SELECT * FROM apps WHERE country = ? AND app_id IN ({ph})",
+        [cc, *clean_ids],
+    ).fetchall()
+    for r in rows:
+        d = dict(r)
+        aid = str(d["app_id"])
+        r2_lu = f"apps/{cc}/{aid}/lookup.json" if d.get("raw_lookup_json") else None
+        r2_ch = f"apps/{cc}/{aid}/chart.json" if d.get("raw_chart_entry_json") else None
+        r2_wb = f"apps/{cc}/{aid}/web.json" if d.get("raw_web_json") else None
+        d["has_raw_lookup"] = 1 if r2_lu else 0
+        d["has_raw_chart"] = 1 if r2_ch else 0
+        d["has_raw_web"] = 1 if r2_wb else 0
+        d["r2_lookup_key"] = r2_lu
+        d["r2_chart_key"] = r2_ch
+        d["r2_web_key"] = r2_wb
+        vals = ", ".join(_sql_lit(d.get(c)) for c in app_cols)
+        writer.add(
+            f"INSERT OR REPLACE INTO apps ({', '.join(app_cols)}) VALUES ({vals});"
+        )
+
+    rel_cols = [
+        "source_app_id", "country", "relation_type", "position",
+        "target_app_id", "target_name", "target_subtitle",
+        "target_icon_url", "target_store_url", "raw_json", "captured_at",
+    ]
+    rel_rows = db.conn.execute(
+        f"SELECT {', '.join(rel_cols)} FROM app_relations WHERE country = ? AND source_app_id IN ({ph})",
+        [cc, *clean_ids],
+    ).fetchall()
+    for rr in rel_rows:
+        vals = ", ".join(_sql_lit(rr[c]) for c in rel_cols)
+        writer.add(
+            f"INSERT OR REPLACE INTO app_relations ({', '.join(rel_cols)}) VALUES ({vals});"
+        )
+
+    writer.flush()
+    return writer.files
+
+
 def sync_local_d1() -> bool:
     seeder = os.path.join(REPO_ROOT, "scripts", "seed_local_miniflare_d1.py")
     if not os.path.exists(seeder):
@@ -203,6 +290,16 @@ def main() -> int:
         "--db", default=os.path.join(REPO_ROOT, "data", "radar.sqlite")
     )
     parser.add_argument("--country", default="US")
+    parser.add_argument(
+        "--asa-only",
+        action="store_true",
+        help="Only target DONE tracks that have official Apple Ads Search Popularity (asa_popularity IS NOT NULL)",
+    )
+    parser.add_argument(
+        "--keywords",
+        default=None,
+        help="Optional comma-separated list of exact keywords to backfill",
+    )
     parser.add_argument(
         "--min-score",
         type=float,
@@ -246,6 +343,11 @@ def main() -> int:
         help="Sync local Cloudflare D1 every N batches (default: 10, plus final sync)",
     )
     parser.add_argument(
+        "--export-d1-sql",
+        default=None,
+        help="Optional output directory to write <70KB remote D1 SQL delta chunks for enriched apps",
+    )
+    parser.add_argument(
         "--inline-raw-web",
         action="store_true",
         help="Also store uncompressed 2MB raw_web_json inside SQLite (default archives .json.gz to data/r2_cache/)",
@@ -277,6 +379,11 @@ def main() -> int:
 
     cc = args.country.upper()
     cache_root = os.path.join(REPO_ROOT, "data", "r2_cache")
+    kw_filter = (
+        [k.strip() for k in str(args.keywords).split(",") if k.strip()]
+        if args.keywords
+        else None
+    )
     db = RadarDB(args.db)
 
     try:
@@ -288,25 +395,28 @@ def main() -> int:
             top_n_per_kw=args.top_n,
             force=args.force,
             limit_apps=args.limit_apps,
+            asa_only=args.asa_only,
+            keywords_filter=kw_filter,
         )
         print(
             f"=== L5 Rich Store Backfill Plan ({cc}) ===\n"
-            f"  Matched DONE keywords : {kw_count}\n"
+            f"  Matched DONE keywords : {kw_count}{' (Official ASA SP only)' if args.asa_only else ''}\n"
             f"  Pending Top-{args.top_n} apps    : {len(targets)} deduplicated apps\n"
             f"  Workers / Batch size  : {args.workers} threads / {args.batch_size} apps per commit",
             flush=True,
         )
 
         if args.dry_run:
-            for sample in targets[:8]:
+            for sample in targets[:18]:
+                sp_tag = f"SP {sample['asa_popularity']}, " if sample.get("asa_popularity") else ""
                 print(
                     f"  [Sample] id={sample['app_id']} | {sample['name']} "
-                    f"(from '{sample['first_keyword']}', {sample['first_kw_score']} pts)"
+                    f"(from '{sample['first_keyword']}', {sp_tag}{sample['first_kw_score']} pts)"
                 )
             return 0
 
         if not targets:
-            print("All target Top-5 apps are already L5-enriched! Syncing local D1...", flush=True)
+            print("All target apps are already L5-enriched! Syncing local D1...", flush=True)
             if not args.no_sync_d1:
                 sync_local_d1()
             return 0
@@ -329,6 +439,7 @@ def main() -> int:
             "with_histogram": 0,
             "errors": 0,
         }
+        enriched_ids: List[str] = []
 
         bsize = max(1, int(args.batch_size))
         total_batches = (len(targets) + bsize - 1) // bsize
@@ -346,8 +457,16 @@ def main() -> int:
                 except RateLimitHTTPError:
                     token = None
 
-            missing_ids = [aid for aid in batch_ids if aid not in batch_results]
-            if missing_ids and not stop[0]:
+            needs_ssr_ids = [
+                aid
+                for aid in batch_ids
+                if aid not in batch_results
+                or (
+                    batch_results[aid].get("has_iap_badge")
+                    and not batch_results[aid].get("iap_tiers")
+                )
+            ]
+            if needs_ssr_ids and not stop[0]:
                 rate_limited = False
                 with concurrent.futures.ThreadPoolExecutor(
                     max_workers=max(1, int(args.workers))
@@ -356,14 +475,21 @@ def main() -> int:
                         pool.submit(
                             fetch_single_app_ssr, aid, cc.lower(), True, 16.0
                         ): aid
-                        for aid in missing_ids
+                        for aid in needs_ssr_ids
                     }
                     for fut in concurrent.futures.as_completed(fut_map):
                         aid = fut_map[fut]
                         try:
                             res = fut.result()
                             if res is not None:
-                                batch_results[aid] = res
+                                if aid in batch_results:
+                                    if res.get("iap_tiers"):
+                                        batch_results[aid]["iap_tiers"] = res["iap_tiers"]
+                                        batch_results[aid]["has_iap_badge"] = True
+                                    if not batch_results[aid].get("subtitle") and res.get("subtitle"):
+                                        batch_results[aid]["subtitle"] = res["subtitle"]
+                                else:
+                                    batch_results[aid] = res
                         except RateLimitHTTPError as rl_err:
                             rate_limited = True
                             stats["errors"] += 1
@@ -385,14 +511,13 @@ def main() -> int:
                 raw_payload = rich.get("raw_web")
                 gz_key = archive_raw_web_gzip(cache_root, cc, aid, raw_payload)
                 if not args.inline_raw_web:
-                    # Store lightweight R2 pointer stub in SQLite to keep radar.sqlite compact,
-                    # while full 2 MB JSON is preserved in data/r2_cache/<gz_key>
                     rich = {
                         **rich,
                         "raw_web": {"archived_gzip": gz_key} if gz_key else None,
                     }
 
                 db.save_web_enrichment(aid, cc, rich)
+                enriched_ids.append(aid)
                 stats["enriched"] += 1
                 if rich.get("subtitle"):
                     stats["with_subtitle"] += 1
@@ -401,11 +526,10 @@ def main() -> int:
                 if rich.get("rating_histogram"):
                     stats["with_histogram"] += 1
 
-                if not sample_note:
+                if not sample_note and rich.get("iap_tiers"):
                     iaps_n = len(rich.get("iap_tiers") or [])
-                    sub_preview = (rich.get("subtitle") or "-")[:28]
-                    hist_ok = "✓" if rich.get("rating_histogram") else "-"
-                    sample_note = f" | e.g. {t['name'][:20]}: sub='{sub_preview}' iaps={iaps_n} hist={hist_ok}"
+                    top_tier = rich["iap_tiers"][0]
+                    sample_note = f" | e.g. {t['name'][:18]}: iaps={iaps_n} ({top_tier.get('title','')[:16]} {top_tier.get('price','')})"
 
             elapsed = time.time() - t0
             rate = stats["processed"] / max(elapsed, 0.1)
@@ -426,7 +550,6 @@ def main() -> int:
             ):
                 sync_local_d1()
 
-            # Polite micro-pause between concurrent waves
             if not token and not stop[0] and (b_idx + 1) < total_batches:
                 time.sleep(0.35)
 
@@ -440,6 +563,15 @@ def main() -> int:
             f"  R2 Gzip Cache Dir    : {cache_root}",
             flush=True,
         )
+
+        if args.export_d1_sql and enriched_ids:
+            sql_files = export_enriched_apps_d1_sql(
+                db, enriched_ids, cc, str(args.export_d1_sql)
+            )
+            print(
+                f"  Exported D1 SQL Delta: {len(sql_files)} chunk(s) -> {args.export_d1_sql}",
+                flush=True,
+            )
 
         if not args.no_sync_d1:
             print("\n=== Syncing Enriched L5 Data -> Local Cloudflare D1 ===", flush=True)

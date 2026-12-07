@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import {
   getOpportunityDetailData,
   jsonResponse,
+  withRadarApiHandler,
 } from "../../lib/radar-service.js";
 
 export const Route = createFileRoute("/api/opportunity")({
@@ -11,19 +12,27 @@ export const Route = createFileRoute("/api/opportunity")({
       GET: async ({ request }) => {
         const url = new URL(request.url);
         const kw = url.searchParams.get("keyword") || "";
-        const country = (
-          url.searchParams.get("country") ||
-          (env as any).DEFAULT_COUNTRY ||
-          "US"
-        ).toUpperCase();
         if (!kw.trim()) {
           return jsonResponse({ error: "Missing keyword" }, 400);
         }
-        const detail = await getOpportunityDetailData(env, kw, country);
-        if (!detail) {
-          return jsonResponse({ error: `Keyword not found: ${kw}` }, 404);
-        }
-        return jsonResponse(detail);
+        return withRadarApiHandler(
+          env,
+          async (resolved) => {
+            const country = (
+              url.searchParams.get("country") ||
+              (resolved as any).DEFAULT_COUNTRY ||
+              "US"
+            ).toUpperCase();
+            const detail = await getOpportunityDetailData(resolved, kw, country);
+            if (!detail) {
+              throw Object.assign(new Error(`Keyword not found: ${kw}`), {
+                httpStatus: 404,
+              });
+            }
+            return detail;
+          },
+          180
+        );
       },
     },
   },

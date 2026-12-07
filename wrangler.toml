@@ -7,21 +7,25 @@ compatibility_flags = ["nodejs_compat"]
 # Note: Do NOT set `[assets]` manually when using `@cloudflare/vite-plugin`.
 # `vite build` automatically generates the Worker bundle, client assets & `.wrangler/deploy/config.json`.
 
-# Cloudflare D1 Structured Relational Store (60+ indexed columns, <5ms edge queries)
+# Cloudflare D1 Structured Relational Store
+# IMPORTANT: When deploying to your own Cloudflare account (`npx wrangler login`),
+# replace `database_id` below with the UUID returned by `npx wrangler d1 list`
+# (or `npx wrangler d1 create ship-fast-radar-db`), and keep `binding = "DB"`.
 [[d1_databases]]
 binding = "DB"
 database_name = "ship-fast-radar-db"
 database_id = "b2252204-00d8-41c7-a94d-17ff0efb1f59"
 migrations_dir = "cloudflare/migrations"
 
-# Cloudflare R2 Lossless Raw Apple Payload Vault (zero egress fee, no 2MB row cap)
+# Cloudflare R2 Lossless Raw Apple Payload Vault (optional; keep `binding = "RAW_BUCKET"`)
 [[r2_buckets]]
 binding = "RAW_BUCKET"
 bucket_name = "ship-fast-radar-raw"
 
-# Cloud Edge Patrol Cron: runs every 6 hours via `src/server.ts` `scheduled()`
-[triggers]
-crons = ["15 */6 * * *"]
+# Background Cron disabled by default on Cloudflare Free Tier to protect the 5M/day D1 row-read quota.
+# Uncomment below if you are on Workers Paid ($5/mo) and want automatic 6-hour snapshot patrols:
+# [triggers]
+# crons = ["15 */6 * * *"]
 
 [vars]
 DEFAULT_COUNTRY = "US"

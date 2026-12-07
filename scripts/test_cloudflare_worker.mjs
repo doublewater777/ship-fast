@@ -130,13 +130,13 @@ test("Cloudflare Worker + D1 + R2 + Glisse Static Assets end-to-end verification
       { cwd: REPO_ROOT }
     );
 
-    // 2. Initialize simulated D1 with `0001_init_radar.sql` and import all SQL chunks
+    // 2. Initialize simulated D1 with all `cloudflare/migrations/*.sql` and import all SQL chunks
     const sqlite = new DatabaseSync(":memory:");
-    const migrationSql = fs.readFileSync(
-      path.join(REPO_ROOT, "cloudflare", "migrations", "0001_init_radar.sql"),
-      "utf8"
-    );
-    sqlite.exec(migrationSql);
+    const migDir = path.join(REPO_ROOT, "cloudflare", "migrations");
+    const migFiles = fs.readdirSync(migDir).filter((f) => f.endsWith(".sql")).sort();
+    for (const mf of migFiles) {
+      sqlite.exec(fs.readFileSync(path.join(migDir, mf), "utf8"));
+    }
 
     const chunksDir = path.join(tmpDir, "d1_chunks");
     const chunkFiles = fs.readdirSync(chunksDir).filter((f) => f.endsWith(".sql")).sort();

@@ -6,6 +6,7 @@ Respects ALL Cloudflare D1 production limits:
   - Statement length strictly < 75 KB (well below D1's 100 KB SQL statement cap)
   - No explicit BEGIN/COMMIT transactions (required by `wrangler d1 execute --file`)
   - Populates `has_raw_*` flags + `r2_*_key` pointers on `apps`, `keyword_tasks`, `app_reviews`
+  - Preserves Official Apple Ads Search Popularity (`asa_*` columns + `asa_search_terms`)
   - Writes every verbatim Apple raw JSON payload (`lookup.json`, `chart.json`, `web.json`,
     `hints.json`, `search.json`) into `r2_objects/` for direct R2 bucket upload AND
     compressed `.jsonl.gz` full backups in `r2_archives/`.
@@ -115,7 +116,20 @@ def export_bundle(
     }
 
     try:
-        # 1. keyword_tasks (+ R2 hints/search keys)
+        src_tables = {
+            r[0]
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+        src_kt_cols = {
+            r[1] for r in conn.execute("PRAGMA table_info(keyword_tasks)").fetchall()
+        }
+        src_kh_cols = {
+            r[1] for r in conn.execute("PRAGMA table_info(keyword_hints)").fetchall()
+        }
+
+        # 1. keyword_tasks (+ R2 hints/search keys + official ASA fields)
         kt_cols = [
             "keyword", "country", "seed_order", "source_seed", "category", "genre_id",
             "intent_type", "cost_profile", "depth", "hint_rank", "stage", "attempts",
@@ -125,6 +139,8 @@ def export_bundle(
             "top5_missing_locale_avg", "max_monthly_reviews", "signal_types_json",
             "opportunity_score", "score_breakdown_json",
             "has_raw_hints", "has_raw_search", "r2_hints_key", "r2_search_key",
+            "asa_popularity", "asa_popularity_in_genre", "asa_rank_in_genre",
+            "asa_genre", "asa_popularity_source", "asa_fetched_at",
             "updated_at", "completed_at",
         ]
         kt_rows = conn.execute("SELECT * FROM keyword_tasks").fetchall()
@@ -148,6 +164,16 @@ def export_bundle(
             d["has_raw_search"] = 1 if r2_search else 0
             d["r2_hints_key"] = r2_hints
             d["r2_search_key"] = r2_search
+            for asa_col in (
+                "asa_popularity",
+                "asa_popularity_in_genre",
+                "asa_rank_in_genre",
+                "asa_genre",
+                "asa_popularity_source",
+                "asa_fetched_at",
+            ):
+                if asa_col not in src_kt_cols:
+                    d[asa_col] = None
             vals = ", ".join(_sql_lit(d.get(c)) for c in kt_cols)
             writer.add(
                 f"INSERT OR REPLACE INTO keyword_tasks ({', '.join(kt_cols)}) VALUES ({vals});"
@@ -224,11 +250,20 @@ def export_bundle(
         stats["r2_archives"]["apple_apps_full_lossless.jsonl.gz"] = len(app_rows)
 
         # 3. Direct relational tables
+        kh_cols = [
+            "keyword", "country", "rank", "hint_term", "priority",
+            "is_enqueued", "raw_json", "asa_popularity", "captured_at",
+        ]
+        kh_sel = [c if c in src_kh_cols else f"NULL AS {c}" for c in kh_cols]
+        kh_rows = conn.execute(f"SELECT {', '.join(kh_sel)} FROM keyword_hints").fetchall()
+        for r in kh_rows:
+            vals = ", ".join(_sql_lit(r[c]) for c in kh_cols)
+            writer.add(
+                f"INSERT OR REPLACE INTO keyword_hints ({', '.join(kh_cols)}) VALUES ({vals});"
+            )
+        stats["d1_rows"]["keyword_hints"] = len(kh_rows)
+
         direct_tables = {
-            "keyword_hints": [
-                "keyword", "country", "rank", "hint_term", "priority",
-                "is_enqueued", "raw_json", "captured_at",
-            ],
             "keyword_app_rankings": [
                 "keyword", "country", "search_rank", "app_id",
                 "ranking_source", "captured_at",
@@ -247,6 +282,12 @@ def export_bundle(
                 "target_icon_url", "target_store_url", "raw_json", "captured_at",
             ],
         }
+        if "asa_search_terms" in src_tables:
+            direct_tables["asa_search_terms"] = [
+                "country", "genre", "search_term", "popularity_1_100",
+                "popularity_in_genre", "rank_in_genre", "popularity_1_5",
+                "period_start", "raw_json", "captured_at",
+            ]
         for tbl, cols in direct_tables.items():
             t_rows = conn.execute(f"SELECT {', '.join(cols)} FROM {tbl}").fetchall()
             for r in t_rows:

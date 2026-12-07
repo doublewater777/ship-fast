@@ -72,23 +72,31 @@ import {
 } from "@/lib/venture-intelligence.js";
 
 const loadInitialRadar = createServerFn({ method: "GET" }).handler(async () => {
+  let rawEnv: unknown = null;
   try {
-    const { env } = await import("cloudflare:workers");
-    const { getStatsData, getOpportunitiesData } = await import(
-      "../lib/radar-service.js"
-    );
-    const country = String((env as any)?.DEFAULT_COUNTRY || "US").toUpperCase();
+    const cf = await import("cloudflare:workers");
+    rawEnv = cf.env;
+    const { getStatsData, getOpportunitiesData, resolveRadarEnv } =
+      await import("../lib/radar-service.js");
+    const resolved = resolveRadarEnv(rawEnv);
+    const country = String((resolved as any)?.DEFAULT_COUNTRY || "US").toUpperCase();
     const [stats, opps] = await Promise.all([
-      getStatsData(env, country),
-      getOpportunitiesData(env, {
+      getStatsData(resolved, country),
+      getOpportunitiesData(resolved, {
         country,
         stage: "SCANNED",
         sort: "score_desc",
       }),
     ]);
-    return { stats, items: opps.items || [] };
-  } catch {
-    return { stats: null, items: [] };
+    return { stats, items: opps.items || [], initError: "" };
+  } catch (err) {
+    try {
+      const { classifyRadarError } = await import("../lib/radar-service.js");
+      const diag = classifyRadarError(err, rawEnv);
+      return { stats: null, items: [], initError: diag.error || "" };
+    } catch {
+      return { stats: null, items: [], initError: "" };
+    }
   }
 });
 
@@ -258,12 +266,20 @@ function formatChartFeedShort(rawType?: string | null) {
 
 function RadarHomePage() {
   const navigate = useNavigate();
-  const initialData = Route.useLoaderData() as { stats: any; items: any[] };
+  const initialData = Route.useLoaderData() as {
+    stats: any;
+    items: any[];
+    initError?: string;
+  };
 
   const [stats, setStats] = useState<any>(initialData?.stats ?? null);
   const [items, setItems] = useState<any[]>(initialData?.items ?? []);
-  const [loadingList, setLoadingList] = useState(!initialData?.stats);
-  const [statsError, setStatsError] = useState<string>("");
+  const [loadingList, setLoadingList] = useState(
+    !initialData?.stats && !initialData?.initError
+  );
+  const [statsError, setStatsError] = useState<string>(
+    initialData?.initError || ""
+  );
   const [scanning, setScanning] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [cmdOpen, setCmdOpen] = useState(false);
@@ -371,11 +387,13 @@ function RadarHomePage() {
   const fetchStats = useCallback(async () => {
     try {
       const res = await fetch("/api/stats");
+      const data = await res.json().catch(() => null);
       if (!res.ok) {
-        setStatsError(`D1 接口异常 (HTTP ${res.status})`);
+        setStatsError(
+          data?.error || `D1 接口异常 (HTTP ${res.status})`
+        );
         return null;
       }
-      const data = await res.json();
       setStatsError("");
       setStats(data);
       setScanning(Boolean(data?.scanner?.is_running));
@@ -499,17 +517,19 @@ function RadarHomePage() {
     []
   );
 
-  // Hydrate Live Alpha Ticker & ⌘K Global Search once in background
+  // Lazy-hydrate Movers & Acquisitions ONLY when Command Palette (⌘K) is opened (saves >99% D1 reads on initial homepage load)
   useEffect(() => {
+    if (!cmdOpen) return;
+    if (moversData.items.length > 0 && acquisitionsData.items.length > 0) return;
     let cancelled = false;
     (async () => {
       try {
         const [movRes, acqRes] = await Promise.all([
-          fetch("/api/movers?days=30&limit=12"),
-          fetch("/api/acquisitions?strategy=all&limit=12"),
+          moversData.items.length === 0 ? fetch("/api/movers?days=30&limit=12") : Promise.resolve(null),
+          acquisitionsData.items.length === 0 ? fetch("/api/acquisitions?strategy=all&limit=12") : Promise.resolve(null),
         ]);
         if (cancelled) return;
-        if (movRes.ok) {
+        if (movRes && movRes.ok) {
           const m = await movRes.json();
           setMoversData((prev) =>
             prev.items.length
@@ -517,7 +537,7 @@ function RadarHomePage() {
               : { telemetry: m.telemetry || null, items: m.items || [] }
           );
         }
-        if (acqRes.ok) {
+        if (acqRes && acqRes.ok) {
           const a = await acqRes.json();
           setAcquisitionsData((prev) =>
             prev.items.length
@@ -526,13 +546,13 @@ function RadarHomePage() {
           );
         }
       } catch {
-        // silent background ticker hydration
+        // silent background command-palette hydration
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [cmdOpen, moversData.items.length, acquisitionsData.items.length]);
 
   const isDefaultFilters =
     category === "ALL" &&
@@ -546,13 +566,13 @@ function RadarHomePage() {
     debouncedQ === "";
 
   useEffect(() => {
-    if (!initialData?.stats) {
+    if (!initialData?.stats && !initialData?.initError) {
       fetchStats();
       fetchOpportunities();
-    } else if (!isDefaultFilters) {
+    } else if (initialData?.stats && !isDefaultFilters) {
       fetchOpportunities();
     }
-  }, [initialData?.stats, isDefaultFilters, fetchStats, fetchOpportunities]);
+  }, [initialData?.stats, initialData?.initError, isDefaultFilters, fetchStats, fetchOpportunities]);
 
   useEffect(() => {
     if (viewMode === "empires") {

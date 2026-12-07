@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { env } from "cloudflare:workers";
 import {
   getAcquisitionTargetsData,
-  jsonResponse,
+  withRadarApiHandler,
 } from "../../lib/radar-service.js";
 
 export const Route = createFileRoute("/api/acquisitions")({
@@ -11,14 +11,18 @@ export const Route = createFileRoute("/api/acquisitions")({
       GET: async ({ request }) => {
         const url = new URL(request.url);
         const sp = url.searchParams;
-        const data = await getAcquisitionTargetsData(env, {
-          country: sp.get("country") || (env as any).DEFAULT_COUNTRY || "US",
-          strategy: sp.get("strategy") || "ALL",
-          category: sp.get("category") || "ALL",
-          q: sp.get("q") || "",
-          limit: Number(sp.get("limit") || 60),
-        });
-        return jsonResponse(data);
+        return withRadarApiHandler(
+          env,
+          (resolved) =>
+            getAcquisitionTargetsData(resolved, {
+              country: sp.get("country") || (resolved as any).DEFAULT_COUNTRY || "US",
+              strategy: sp.get("strategy") || "ALL",
+              category: sp.get("category") || "ALL",
+              q: sp.get("q") || "",
+              limit: Number(sp.get("limit") || 60),
+            }),
+          180
+        );
       },
     },
   },

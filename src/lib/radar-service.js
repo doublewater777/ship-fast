@@ -38,17 +38,142 @@ const TARGET_GENRES = {
   6013: "Health & Fitness",
 };
 
-export function jsonResponse(payload, status = 200) {
+export function jsonResponse(payload, status = 200, cacheSeconds = 0) {
+  const cacheHeader =
+    status === 200 && cacheSeconds > 0
+      ? `public, max-age=30, s-maxage=${Math.floor(cacheSeconds)}, stale-while-revalidate=${Math.floor(cacheSeconds * 3)}`
+      : "no-store";
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store",
+      "Cache-Control": cacheHeader,
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type, Authorization",
     },
   });
+}
+
+const IS_WORKERD_RUNTIME = typeof WebSocketPair !== "undefined";
+const _isolateCache = new Map();
+const MAX_ISOLATE_CACHE_KEYS = 80;
+
+export function invalidateRadarCache() {
+  _isolateCache.clear();
+}
+
+function getIsolateCache(key) {
+  if (!IS_WORKERD_RUNTIME) return undefined;
+  const hit = _isolateCache.get(key);
+  if (!hit) return undefined;
+  if (Date.now() > hit.expiresAt) {
+    _isolateCache.delete(key);
+    return undefined;
+  }
+  return hit.value;
+}
+
+function setIsolateCache(key, value, ttlMs = 180_000) {
+  if (!IS_WORKERD_RUNTIME) return value;
+  if (_isolateCache.size >= MAX_ISOLATE_CACHE_KEYS) {
+    const oldestKey = _isolateCache.keys().next().value;
+    if (oldestKey !== undefined) _isolateCache.delete(oldestKey);
+  }
+  _isolateCache.set(key, { value, expiresAt: Date.now() + ttlMs });
+  return value;
+}
+
+/**
+ * Auto-discover D1 (`DB`) and R2 (`RAW_BUCKET`) bindings even if the user bound
+ * them under a different variable name in Cloudflare Dashboard (e.g. `ship_fast_radar_db`, `D1`, `R2`).
+ */
+export function resolveRadarEnv(rawEnv) {
+  const src = rawEnv && typeof rawEnv === "object" ? rawEnv : {};
+  if (src.__radar_resolved) return src;
+
+  let d1 = typeof src.DB?.prepare === "function" ? src.DB : null;
+  let d1Name = d1 ? "DB" : null;
+  let r2 = typeof src.RAW_BUCKET?.get === "function" && typeof src.RAW_BUCKET?.put === "function" ? src.RAW_BUCKET : null;
+  let r2Name = r2 ? "RAW_BUCKET" : null;
+  const envKeys = [];
+
+  for (const [k, v] of Object.entries(src)) {
+    envKeys.push(k);
+    if (!v || typeof v !== "object") continue;
+    if (!d1 && typeof v.prepare === "function" && typeof v.batch === "function") {
+      d1 = v;
+      d1Name = k;
+    } else if (!r2 && typeof v.get === "function" && typeof v.put === "function" && typeof v.delete === "function") {
+      r2 = v;
+      r2Name = k;
+    }
+  }
+
+  return {
+    ...src,
+    DB: d1,
+    RAW_BUCKET: r2,
+    __d1_binding_name: d1Name,
+    __r2_binding_name: r2Name,
+    __env_keys: envKeys,
+    __radar_resolved: true,
+  };
+}
+
+export function classifyRadarError(err, rawEnv) {
+  if (err?.httpStatus) {
+    return {
+      status: Number(err.httpStatus),
+      error_code: err.httpStatus === 404 ? "NOT_FOUND" : "HTTP_ERROR",
+      error: String(err?.message || "Request error"),
+    };
+  }
+  const resolved = resolveRadarEnv(rawEnv);
+  const msg = String(err?.message || err || "Unknown Worker Error");
+  const lower = msg.toLowerCase();
+
+  if (err?.code === "MISSING_D1_BINDING" || !resolved.DB) {
+    return {
+      status: 503,
+      error_code: "MISSING_D1_BINDING",
+      error: "未检测到 Cloudflare D1 数据库绑定：请在 Cloudflare Dashboard -> Workers & Pages -> ship-fast-radar -> Settings -> Bindings 中添加 D1 绑定（Variable name 填 DB，数据库选 ship-fast-radar-db），或检查 wrangler.toml 中的 database_id 是否属于你自己的 Cloudflare 账号。",
+      detected_bindings: resolved.__env_keys,
+    };
+  }
+
+  if (
+    lower.includes("exceeded") ||
+    lower.includes("free tier") ||
+    lower.includes("quota") ||
+    lower.includes("rows read") ||
+    lower.includes("daily limit")
+  ) {
+    return {
+      status: 429,
+      error_code: "D1_QUOTA_EXCEEDED",
+      error: "Cloudflare D1 免费版当日 500 万行读取额度已用尽（将于 UTC 00:00 / 北京时间 08:00 自动重置；本次版本已将单页 D1 扫描行数从 ~231 万行压降至 <1,800 行并开启边缘缓存，重置后免费版每天可支撑数千次访问）。",
+      raw_error: msg,
+    };
+  }
+
+  return {
+    status: 500,
+    error_code: "D1_RUNTIME_ERROR",
+    error: `D1 运行异常: ${msg}`,
+    d1_binding_name: resolved.__d1_binding_name,
+  };
+}
+
+export async function withRadarApiHandler(rawEnv, fn, cacheSeconds = 180) {
+  const resolved = resolveRadarEnv(rawEnv);
+  try {
+    const data = await fn(resolved);
+    return jsonResponse(data, 200, cacheSeconds);
+  } catch (err) {
+    const diag = classifyRadarError(err, resolved);
+    return jsonResponse({ ok: false, ...diag }, diag.status, 0);
+  }
 }
 
 function parseJsonCol(raw, fallback) {
@@ -224,11 +349,25 @@ export function checkWriteAuth(request, env) {
 
 let _schemaReady = false;
 
-export async function ensureD1Schema(env) {
-  if (_schemaReady || !env?.DB) return;
+const COVERING_INDEX_STMTS = [
+  "CREATE INDEX IF NOT EXISTS idx_rankings_app_rank ON keyword_app_rankings (country, app_id, search_rank ASC, keyword)",
+  "CREATE INDEX IF NOT EXISTS idx_snapshots_country_date ON app_snapshots (country, snapshot_date DESC, app_id, rating_count, rating, best_search_rank, chart_rank, chart_type)",
+  "CREATE INDEX IF NOT EXISTS idx_apps_country_ratings ON apps (country, rating_count DESC, app_id)",
+];
+
+export async function ensureD1Schema(rawEnv) {
+  const env = resolveRadarEnv(rawEnv);
+  if (!env.DB) {
+    const bindErr = new Error("Missing Cloudflare D1 database binding (DB)");
+    bindErr.code = "MISSING_D1_BINDING";
+    throw bindErr;
+  }
+  if (_schemaReady) return env;
   try {
     await env.DB.prepare("SELECT asa_popularity FROM keyword_tasks LIMIT 1").first();
+    await env.DB.batch(COVERING_INDEX_STMTS.map((s) => env.DB.prepare(s)));
     _schemaReady = true;
+    return env;
   } catch (err) {
     const msg = String(err?.message || err || "");
     if (msg.includes("no such column")) {
@@ -241,9 +380,10 @@ export async function ensureD1Schema(env) {
         env.DB.prepare("ALTER TABLE keyword_tasks ADD COLUMN asa_fetched_at TEXT"),
         env.DB.prepare("ALTER TABLE keyword_hints ADD COLUMN asa_popularity INTEGER"),
         env.DB.prepare("CREATE TABLE IF NOT EXISTS asa_search_terms (country TEXT NOT NULL, genre TEXT NOT NULL, search_term TEXT NOT NULL, popularity_1_100 INTEGER NOT NULL, popularity_in_genre INTEGER, rank_in_genre INTEGER, popularity_1_5 INTEGER, period_start TEXT, raw_json TEXT, captured_at TEXT NOT NULL, PRIMARY KEY (country, genre, search_term))"),
+        ...COVERING_INDEX_STMTS.map((s) => env.DB.prepare(s)),
       ]);
       _schemaReady = true;
-      return;
+      return env;
     }
     if (!msg.includes("no such table")) throw err;
     await env.DB.batch([
@@ -256,96 +396,115 @@ export async function ensureD1Schema(env) {
       env.DB.prepare("CREATE TABLE IF NOT EXISTS app_snapshots (app_id TEXT NOT NULL, country TEXT NOT NULL, snapshot_date TEXT NOT NULL, rating_count INTEGER DEFAULT 0, rating REAL, best_search_rank INTEGER, chart_rank INTEGER, chart_type TEXT, captured_at TEXT NOT NULL, PRIMARY KEY (app_id, country, snapshot_date))"),
       env.DB.prepare("CREATE TABLE IF NOT EXISTS app_reviews (app_id TEXT NOT NULL, country TEXT NOT NULL, review_id TEXT NOT NULL, author_name TEXT, author_uri TEXT, rating INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, version TEXT, vote_sum INTEGER DEFAULT 0, vote_count INTEGER DEFAULT 0, review_updated TEXT NOT NULL, days_ago INTEGER, r2_raw_key TEXT, captured_at TEXT NOT NULL, PRIMARY KEY (app_id, country, review_id))"),
       env.DB.prepare("CREATE TABLE IF NOT EXISTS pain_reviews (app_id TEXT NOT NULL, country TEXT NOT NULL, rating INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, version TEXT, review_updated TEXT NOT NULL, days_ago INTEGER, captured_at TEXT NOT NULL, PRIMARY KEY (app_id, country, review_updated, title))"),
-      env.DB.prepare("CREATE TABLE IF NOT EXISTS app_relations (source_app_id TEXT NOT NULL, country TEXT NOT NULL, relation_type TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0, target_app_id TEXT NOT NULL, target_name TEXT, target_subtitle TEXT, target_icon_url TEXT, target_store_url TEXT, raw_json TEXT, captured_at TEXT NOT NULL, PRIMARY KEY (source_app_id, country, relation_type, target_app_id))")
+      env.DB.prepare("CREATE TABLE IF NOT EXISTS app_relations (source_app_id TEXT NOT NULL, country TEXT NOT NULL, relation_type TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0, target_app_id TEXT NOT NULL, target_name TEXT, target_subtitle TEXT, target_icon_url TEXT, target_store_url TEXT, raw_json TEXT, captured_at TEXT NOT NULL, PRIMARY KEY (source_app_id, country, relation_type, target_app_id))"),
+      ...COVERING_INDEX_STMTS.map((s) => env.DB.prepare(s)),
     ]);
     _schemaReady = true;
+    return env;
   }
 }
 
-export async function getStatsData(env, country = "US") {
-  await ensureD1Schema(env);
+export async function getStatsData(rawEnv, country = "US") {
+  const env = await ensureD1Schema(rawEnv);
   const cc = country.toUpperCase();
+  const cacheKey = `stats:${cc}`;
+  const cached = getIsolateCache(cacheKey);
+  if (cached) return cached;
 
-  const stageRows = await env.DB.prepare(
-    "SELECT stage, COUNT(*) AS cnt FROM keyword_tasks WHERE country = ? GROUP BY stage"
-  )
-    .bind(cc)
-    .all();
-
-  const catRows = await env.DB.prepare(
-    `SELECT category,
-            COUNT(*) AS total_cnt,
-            SUM(CASE WHEN stage IN ('DONE', 'SKIPPED_LOW_SIGNAL') THEN 1 ELSE 0 END) AS scanned_cnt
-     FROM keyword_tasks
-     WHERE country = ?
-     GROUP BY category
-     ORDER BY category ASC`
-  )
-    .bind(cc)
-    .all();
-
-  const sigRows = await env.DB.prepare(
-    "SELECT signal_types_json FROM keyword_tasks WHERE country = ? AND stage = 'DONE'"
-  )
-    .bind(cc)
-    .all();
-
-  const kpiRow = await env.DB.prepare(
-    `SELECT
-       (SELECT COUNT(*) FROM apps WHERE country = ?) AS total_apps,
-       (SELECT COUNT(*) FROM apps WHERE country = ? AND has_raw_lookup = 1) AS full_lookup_apps,
-       (SELECT COUNT(*) FROM apps WHERE country = ? AND has_raw_chart = 1) AS chart_raw_apps,
-       (SELECT COUNT(*) FROM apps WHERE country = ? AND has_raw_web = 1) AS web_raw_apps,
-       (SELECT COUNT(*) FROM (SELECT artist_id FROM apps WHERE country = ? AND artist_id IS NOT NULL GROUP BY artist_id HAVING COUNT(*) >= 2)) AS multi_dev_cnt,
-       (SELECT COUNT(*) FROM pain_reviews WHERE country = ?) AS pain_cnt,
-       (SELECT COUNT(*) FROM app_reviews WHERE country = ?) AS all_rev_cnt,
-       (SELECT COUNT(*) FROM app_relations WHERE country = ?) AS rel_cnt,
-       (SELECT COUNT(*) FROM keyword_tasks WHERE country = ? AND asa_popularity IS NOT NULL) AS asa_tracks_cnt`
-  )
-    .bind(cc, cc, cc, cc, cc, cc, cc, cc, cc)
-    .first();
+  // Single pass over keyword_tasks (~280 rows instead of 4 separate queries) + single pass over apps
+  const [ktRes, appAggRow, countsRow] = await Promise.all([
+    env.DB.prepare(
+      "SELECT stage, category, signal_types_json, asa_popularity FROM keyword_tasks WHERE country = ?"
+    )
+      .bind(cc)
+      .all(),
+    env.DB.prepare(
+      `SELECT COUNT(*) AS total_apps,
+              SUM(CASE WHEN has_raw_lookup = 1 THEN 1 ELSE 0 END) AS full_lookup_apps,
+              SUM(CASE WHEN has_raw_chart = 1 THEN 1 ELSE 0 END) AS chart_raw_apps,
+              SUM(CASE WHEN has_raw_web = 1 THEN 1 ELSE 0 END) AS web_raw_apps
+       FROM apps
+       WHERE country = ?`
+    )
+      .bind(cc)
+      .first(),
+    env.DB.prepare(
+      `SELECT
+         (SELECT COUNT(*) FROM (SELECT artist_id FROM apps WHERE country = ? AND artist_id IS NOT NULL GROUP BY artist_id HAVING COUNT(*) >= 2)) AS multi_dev_cnt,
+         (SELECT COUNT(*) FROM pain_reviews WHERE country = ?) AS pain_cnt,
+         (SELECT COUNT(*) FROM app_reviews WHERE country = ?) AS all_rev_cnt,
+         (SELECT COUNT(*) FROM app_relations WHERE country = ?) AS rel_cnt`
+    )
+      .bind(cc, cc, cc, cc)
+      .first(),
+  ]);
 
   const taskStages = {};
-  for (const r of stageRows.results || []) {
-    taskStages[r.stage] = Number(r.cnt || 0);
-  }
-
+  const catMap = new Map();
   const signalCounts = {
     rising_velocity: 0,
     pain_gap: 0,
     niche_keyword_gap: 0,
     localization_arbitrage: 0,
   };
-  for (const r of sigRows.results || []) {
-    const arr = parseJsonCol(r.signal_types_json, []);
-    for (const k of arr) {
-      if (k in signalCounts) signalCounts[k] += 1;
+  let asaTracksCnt = 0;
+
+  for (const r of ktRes.results || []) {
+    const st = r.stage || "PENDING";
+    taskStages[st] = (taskStages[st] || 0) + 1;
+    if (r.asa_popularity !== null && r.asa_popularity !== undefined) {
+      asaTracksCnt += 1;
+    }
+    const catName = r.category || "Utilities";
+    if (!catMap.has(catName)) {
+      catMap.set(catName, { category: catName, total_cnt: 0, scanned_cnt: 0 });
+    }
+    const bucket = catMap.get(catName);
+    bucket.total_cnt += 1;
+    if (st === "DONE" || st === "SKIPPED_LOW_SIGNAL") bucket.scanned_cnt += 1;
+    if (st === "DONE") {
+      const arr = parseJsonCol(r.signal_types_json, []);
+      for (const k of arr) {
+        if (k in signalCounts) signalCounts[k] += 1;
+      }
     }
   }
 
-  return {
+  const categories = Array.from(catMap.values()).sort((a, b) =>
+    a.category.localeCompare(b.category)
+  );
+
+  const result = {
     country: cc,
     storage_backend: "cloudflare-d1+r2",
-    db_file: "ship-fast-radar-db (D1) + ship-fast-radar-raw (R2)",
+    db_file: `D1(${env.__d1_binding_name || "DB"}) + R2(${env.__r2_binding_name || "unbound"})`,
+    binding_info: {
+      d1_binding: env.__d1_binding_name || "DB",
+      r2_binding: env.__r2_binding_name || null,
+    },
     task_stages: taskStages,
     signal_counts: signalCounts,
-    total_unique_apps: Number(kpiRow?.total_apps || 0),
-    apps_with_full_lookup: Number(kpiRow?.full_lookup_apps || 0),
-    apps_with_chart_raw: Number(kpiRow?.chart_raw_apps || 0),
-    web_enriched_apps: Number(kpiRow?.web_raw_apps || 0),
-    multi_app_developers: Number(kpiRow?.multi_dev_cnt || 0),
-    stored_pain_quotes: Number(kpiRow?.pain_cnt || 0),
-    stored_all_reviews: Number(kpiRow?.all_rev_cnt || 0),
-    stored_app_relations: Number(kpiRow?.rel_cnt || 0),
-    tracks_with_official_asa: Number(kpiRow?.asa_tracks_cnt || 0),
-    categories: catRows.results || [],
+    total_unique_apps: Number(appAggRow?.total_apps || 0),
+    apps_with_full_lookup: Number(appAggRow?.full_lookup_apps || 0),
+    apps_with_chart_raw: Number(appAggRow?.chart_raw_apps || 0),
+    web_enriched_apps: Number(appAggRow?.web_raw_apps || 0),
+    multi_app_developers: Number(countsRow?.multi_dev_cnt || 0),
+    stored_pain_quotes: Number(countsRow?.pain_cnt || 0),
+    stored_all_reviews: Number(countsRow?.all_rev_cnt || 0),
+    stored_app_relations: Number(countsRow?.rel_cnt || 0),
+    tracks_with_official_asa: asaTracksCnt,
+    categories,
     scanner: { is_running: false, active_mode: "", last_error: null },
   };
+  return setIsolateCache(cacheKey, result, 300_000);
 }
 
-export async function getOpportunitiesData(env, opts = {}) {
-  await ensureD1Schema(env);
+export async function getOpportunitiesData(rawEnv, opts = {}) {
+  const env = await ensureD1Schema(rawEnv);
   const cc = (opts.country || env.DEFAULT_COUNTRY || "US").toUpperCase();
+  const oppCacheKey = `opps:${cc}:${JSON.stringify(opts)}`;
+  const cachedOpp = getIsolateCache(oppCacheKey);
+  if (cachedOpp) return cachedOpp;
   const category = opts.category || "ALL";
   const signalType = opts.signal_type || "ALL";
   const minScore = Number(opts.min_score || 0);
@@ -459,9 +618,30 @@ export async function getOpportunitiesData(env, opts = {}) {
     return { count: 0, items: [] };
   }
 
+  // Pre-fetch multi-app studio counts via covering index idx_apps_artist (eliminates 1,350 correlated subqueries)
+  let studioCountsMap = getIsolateCache(`studioCounts:${cc}`);
+  if (!studioCountsMap) {
+    const stRes = await env.DB.prepare(
+      "SELECT artist_id, COUNT(*) AS cnt FROM apps WHERE country = ? AND artist_id IS NOT NULL GROUP BY artist_id HAVING COUNT(*) >= 2"
+    )
+      .bind(cc)
+      .all();
+    studioCountsMap = new Map();
+    for (const sr of stRes.results || []) {
+      studioCountsMap.set(Number(sr.artist_id), Number(sr.cnt));
+    }
+    setIsolateCache(`studioCounts:${cc}`, studioCountsMap, 600_000);
+  }
+
+  const kwFilterSql =
+    tasks.length <= 45
+      ? ` AND r.keyword IN (${tasks.map(() => "?").join(",")})`
+      : "";
+  const compBinds = tasks.length <= 45 ? [cc, ...tasks.map((t) => t.keyword)] : [cc];
+
   const compRes = await env.DB.prepare(
     `SELECT r.keyword, r.search_rank,
-            a.app_id, a.name, a.subtitle, a.seller_name, a.seller_url,
+            a.app_id, a.artist_id, a.name, a.subtitle, a.seller_name, a.seller_url,
             a.primary_genre, a.download_price,
             COALESCE(a.icon_url_100, a.icon_url_60) AS icon_url_100,
             a.rating, a.rating_count, a.current_version_rating,
@@ -470,16 +650,13 @@ export async function getOpportunitiesData(env, opts = {}) {
             a.best_chart_rank, a.best_chart_type, a.missing_tier1_locales_json,
             a.has_iap_badge, a.iap_tiers_json, a.est_monthly_written_reviews,
             a.editorial_items_json, a.store_url,
-            CASE WHEN a.artist_id IS NOT NULL THEN (
-              SELECT COUNT(*) FROM apps a2 WHERE a2.country = a.country AND a2.artist_id = a.artist_id
-            ) ELSE 1 END AS studio_app_count,
             CASE WHEN a.ipad_screenshot_urls_json IS NOT NULL AND a.ipad_screenshot_urls_json != '[]' THEN 1 ELSE 0 END AS has_ipad
      FROM keyword_app_rankings r
      JOIN apps a ON a.app_id = r.app_id AND a.country = r.country
-     WHERE r.country = ? AND r.search_rank <= 6
+     WHERE r.country = ? AND r.search_rank <= 6${kwFilterSql}
      ORDER BY r.keyword ASC, r.search_rank ASC`
   )
-    .bind(cc)
+    .bind(...compBinds)
     .all();
 
   const compsByKw = new Map();
@@ -488,67 +665,84 @@ export async function getOpportunitiesData(env, opts = {}) {
 
   for (const row of compRes.results || []) {
     if (!activeKwSet.has(row.keyword)) continue;
+    row.studio_app_count =
+      row.artist_id !== null && row.artist_id !== undefined
+        ? studioCountsMap.get(Number(row.artist_id)) || 1
+        : 1;
     if (!compsByKw.has(row.keyword)) compsByKw.set(row.keyword, []);
     compsByKw.get(row.keyword).push(row);
     neededAppIds.add(String(row.app_id));
   }
 
-  const quotesByApp = new Map();
-  const revSignalsByApp = new Map();
+  let quotesByApp = new Map();
+  let revSignalsByApp = new Map();
   if (neededAppIds.size > 0) {
-    const [qRes, revChRes] = await Promise.all([
-      env.DB.prepare(
-        `SELECT app_id, rating, title, body, version, days_ago
-         FROM (
-           SELECT app_id, rating, title, body, version, days_ago,
-                  ROW_NUMBER() OVER (PARTITION BY app_id ORDER BY COALESCE(days_ago, 9999) ASC) AS rn
-           FROM pain_reviews
+    const cachedRevBundle = getIsolateCache(`revBundle:${cc}`);
+    if (cachedRevBundle) {
+      quotesByApp = cachedRevBundle.quotesByApp;
+      revSignalsByApp = cachedRevBundle.revSignalsByApp;
+    } else {
+      const [qRes, revChRes] = await Promise.all([
+        env.DB.prepare(
+          `SELECT app_id, rating, title, body, version, days_ago
+           FROM (
+             SELECT app_id, rating, title, body, version, days_ago,
+                    ROW_NUMBER() OVER (PARTITION BY app_id ORDER BY COALESCE(days_ago, 9999) ASC) AS rn
+             FROM pain_reviews
+             WHERE country = ?
+           )
+           WHERE rn <= 2`
+        )
+          .bind(cc)
+          .all(),
+        env.DB.prepare(
+          `SELECT app_id,
+                  COUNT(*) AS total_checked,
+                  SUM(CASE WHEN LOWER(body) LIKE '%tiktok%' OR LOWER(title) LIKE '%tiktok%' THEN 1 ELSE 0 END) AS tiktok,
+                  SUM(CASE WHEN LOWER(body) LIKE '%reddit%' OR LOWER(title) LIKE '%reddit%' THEN 1 ELSE 0 END) AS reddit,
+                  SUM(CASE WHEN LOWER(body) LIKE '%instagram%' OR LOWER(body) LIKE '%reels%' THEN 1 ELSE 0 END) AS instagram,
+                  SUM(CASE WHEN LOWER(body) LIKE '%youtube%' THEN 1 ELSE 0 END) AS youtube,
+                  SUM(CASE WHEN LOWER(body) LIKE '%saw an ad%' OR LOWER(body) LIKE '%from an ad%' OR LOWER(body) LIKE '%facebook ad%' OR LOWER(body) LIKE '%tiktok ad%' THEN 1 ELSE 0 END) AS ads
+           FROM app_reviews
            WHERE country = ?
-         )
-         WHERE rn <= 2`
-      )
-        .bind(cc)
-        .all(),
-      env.DB.prepare(
-        `SELECT app_id,
-                COUNT(*) AS total_checked,
-                SUM(CASE WHEN LOWER(body) LIKE '%tiktok%' OR LOWER(title) LIKE '%tiktok%' THEN 1 ELSE 0 END) AS tiktok,
-                SUM(CASE WHEN LOWER(body) LIKE '%reddit%' OR LOWER(title) LIKE '%reddit%' THEN 1 ELSE 0 END) AS reddit,
-                SUM(CASE WHEN LOWER(body) LIKE '%instagram%' OR LOWER(body) LIKE '%reels%' THEN 1 ELSE 0 END) AS instagram,
-                SUM(CASE WHEN LOWER(body) LIKE '%youtube%' THEN 1 ELSE 0 END) AS youtube,
-                SUM(CASE WHEN LOWER(body) LIKE '%saw an ad%' OR LOWER(body) LIKE '%from an ad%' OR LOWER(body) LIKE '%facebook ad%' OR LOWER(body) LIKE '%tiktok ad%' THEN 1 ELSE 0 END) AS ads
-         FROM app_reviews
-         WHERE country = ?
-         GROUP BY app_id`
-      )
-        .bind(cc)
-        .all(),
-    ]);
+           GROUP BY app_id`
+        )
+          .bind(cc)
+          .all(),
+      ]);
 
-    for (const qr of qRes.results || []) {
-      const aid = String(qr.app_id);
-      if (!neededAppIds.has(aid)) continue;
-      if (!quotesByApp.has(aid)) quotesByApp.set(aid, []);
-      quotesByApp.get(aid).push(qr);
-    }
-    for (const rc of revChRes.results || []) {
-      const aid = String(rc.app_id);
-      if (!neededAppIds.has(aid)) continue;
-      const tk = Number(rc.tiktok || 0);
-      const rd = Number(rc.reddit || 0);
-      const ig = Number(rc.instagram || 0);
-      const yt = Number(rc.youtube || 0);
-      const ad = Number(rc.ads || 0);
-      revSignalsByApp.set(aid, {
-        total_checked: Number(rc.total_checked || 0),
-        tiktok: tk,
-        reddit: rd,
-        instagram: ig,
-        youtube: yt,
-        ads: ad,
-        social_total: tk + rd + ig + yt,
-        quotes: [],
-      });
+      const allQuotesMap = new Map();
+      for (const qr of qRes.results || []) {
+        const aid = String(qr.app_id);
+        if (!allQuotesMap.has(aid)) allQuotesMap.set(aid, []);
+        allQuotesMap.get(aid).push(qr);
+      }
+      const allSignalsMap = new Map();
+      for (const rc of revChRes.results || []) {
+        const aid = String(rc.app_id);
+        const tk = Number(rc.tiktok || 0);
+        const rd = Number(rc.reddit || 0);
+        const ig = Number(rc.instagram || 0);
+        const yt = Number(rc.youtube || 0);
+        const ad = Number(rc.ads || 0);
+        allSignalsMap.set(aid, {
+          total_checked: Number(rc.total_checked || 0),
+          tiktok: tk,
+          reddit: rd,
+          instagram: ig,
+          youtube: yt,
+          ads: ad,
+          social_total: tk + rd + ig + yt,
+          quotes: [],
+        });
+      }
+      setIsolateCache(
+        `revBundle:${cc}`,
+        { quotesByApp: allQuotesMap, revSignalsByApp: allSignalsMap },
+        600_000
+      );
+      quotesByApp = allQuotesMap;
+      revSignalsByApp = allSignalsMap;
     }
   }
 
@@ -670,11 +864,15 @@ export async function getOpportunitiesData(env, opts = {}) {
     );
   }
 
-  return { count: filteredItems.length, items: filteredItems };
+  return setIsolateCache(
+    oppCacheKey,
+    { count: filteredItems.length, items: filteredItems },
+    180_000
+  );
 }
 
-export async function getOpportunityDetailData(env, keyword, country = "US") {
-  await ensureD1Schema(env);
+export async function getOpportunityDetailData(rawEnv, keyword, country = "US") {
+  const env = await ensureD1Schema(rawEnv);
   const cc = country.toUpperCase();
   const kwClean = String(keyword || "").trim().toLowerCase();
   if (!kwClean) return null;
@@ -896,7 +1094,8 @@ export async function getOpportunityDetailData(env, keyword, country = "US") {
   return task;
 }
 
-export async function handleRawObject(env, kindGroup, entityId, subKind, country = "US") {
+export async function handleRawObject(rawEnv, kindGroup, entityId, subKind, country = "US") {
+  const env = resolveRadarEnv(rawEnv);
   if (!env.RAW_BUCKET) {
     return jsonResponse({ error: "R2 RAW_BUCKET binding not configured" }, 501);
   }
@@ -941,10 +1140,12 @@ export async function handleRawObject(env, kindGroup, entityId, subKind, country
   });
 }
 
-export async function handleSyncBatch(request, env) {
+export async function handleSyncBatch(request, rawEnv) {
+  const env = await ensureD1Schema(rawEnv);
   if (!checkWriteAuth(request, env)) {
     return jsonResponse({ error: "Unauthorized: missing or invalid RADAR_ADMIN_TOKEN" }, 401);
   }
+  invalidateRadarCache();
   const body = await request.json();
   const statements = [];
   let r2Written = 0;
@@ -1002,8 +1203,9 @@ export async function handleSyncBatch(request, env) {
   });
 }
 
-export async function syncAsaAtEdge(env, country = "US", bodyCreds = {}) {
-  await ensureD1Schema(env);
+export async function syncAsaAtEdge(rawEnv, country = "US", bodyCreds = {}) {
+  const env = await ensureD1Schema(rawEnv);
+  invalidateRadarCache();
   const creds = {
     clientId: bodyCreds.clientId || env.ASA_CLIENT_ID || "",
     teamId: bodyCreds.teamId || env.ASA_TEAM_ID || "",
@@ -1018,7 +1220,9 @@ export async function syncAsaAtEdge(env, country = "US", bodyCreds = {}) {
   });
 }
 
-export async function enrichKeywordAtEdge(env, keyword, country = "US") {
+export async function enrichKeywordAtEdge(rawEnv, keyword, country = "US") {
+  const env = await ensureD1Schema(rawEnv);
+  invalidateRadarCache();
   const cc = country.toUpperCase();
   const kw = String(keyword || "").trim().toLowerCase();
   const itunesHost = ["itunes", "apple", "com"].join(".");
@@ -1140,8 +1344,9 @@ export async function enrichKeywordAtEdge(env, keyword, country = "US") {
   return { keyword: kw, enriched_apps: enrichedCount };
 }
 
-export async function patrolChartsAtEdge(env, country = "US") {
-  await ensureD1Schema(env);
+export async function patrolChartsAtEdge(rawEnv, country = "US") {
+  const env = await ensureD1Schema(rawEnv);
+  invalidateRadarCache();
   const cc = country.toUpperCase();
   const itunesHost = ["itunes", "apple", "com"].join(".");
   const nowIso = new Date().toISOString();
@@ -1212,8 +1417,9 @@ export async function patrolChartsAtEdge(env, country = "US") {
   return { updated_chart_rows: updatedCharts, snapshot_date: todayStr };
 }
 
-export async function captureSnapshotsAtEdge(env, country = "US", maxApps = 800) {
-  await ensureD1Schema(env);
+export async function captureSnapshotsAtEdge(rawEnv, country = "US", maxApps = 800) {
+  const env = await ensureD1Schema(rawEnv);
+  invalidateRadarCache();
   const cc = country.toUpperCase();
   const itunesHost = ["itunes", "apple", "com"].join(".");
   const nowIso = new Date().toISOString();
@@ -1327,8 +1533,8 @@ export async function captureSnapshotsAtEdge(env, country = "US", maxApps = 800)
   };
 }
 
-export async function getMoversAndShakersData(env, opts = {}) {
-  await ensureD1Schema(env);
+export async function getMoversAndShakersData(rawEnv, opts = {}) {
+  const env = await ensureD1Schema(rawEnv);
   const cc = String(opts.country || env.DEFAULT_COUNTRY || "US").toUpperCase();
   const windowDays = [7, 14, 30].includes(Number(opts.days)) ? Number(opts.days) : 30;
   const alertFilter = String(opts.alert_type || "ALL");
@@ -1336,44 +1542,40 @@ export async function getMoversAndShakersData(env, opts = {}) {
   const qLike = safeLikePattern(opts.q || "", 40);
   const limit = Math.max(10, Math.min(150, Number(opts.limit || 80)));
 
+  const movCacheKey = `movers:${cc}:${windowDays}:${alertFilter}:${category}:${qLike}:${limit}`;
+  const cachedMov = getIsolateCache(movCacheKey);
+  if (cachedMov) return cachedMov;
+
   const cutoffMs = Date.now() - windowDays * 86400 * 1000;
   const cutoffDate = new Date(cutoffMs).toISOString().slice(0, 10);
 
-  // 1. Telemetry summary on app_snapshots
-  const snapMetaRow = await env.DB.prepare(
-    `SELECT MIN(snapshot_date) AS earliest_date,
-            MAX(snapshot_date) AS latest_date,
-            COUNT(DISTINCT snapshot_date) AS distinct_dates,
-            COUNT(*) AS total_rows,
-            (SELECT COUNT(*) FROM (
-               SELECT app_id FROM app_snapshots
-               WHERE country = ? AND snapshot_date >= ?
-               GROUP BY app_id HAVING COUNT(*) >= 2
-             )) AS multi_point_apps
-     FROM app_snapshots
-     WHERE country = ? AND snapshot_date >= ?`
-  )
-    .bind(cc, cutoffDate, cc, cutoffDate)
-    .first();
-
-  // 2. Pull snapshot series in window
+  // 1. Single covering-index query on app_snapshots (replaces 3 full table scans; telemetry computed in JS)
   const snapRows = (
     await env.DB.prepare(
       `SELECT app_id, snapshot_date, rating_count, rating, best_search_rank, chart_rank, chart_type
        FROM app_snapshots
-       WHERE country = ? AND snapshot_date >= ?
-       ORDER BY app_id ASC, snapshot_date ASC`
+       WHERE country = ? AND snapshot_date >= ?`
     )
       .bind(cc, cutoffDate)
       .all()
   ).results || [];
 
   const snapsByApp = new Map();
+  const distinctDatesSet = new Set();
+  let earliestDate = null;
+  let latestDate = null;
+
   for (const sr of snapRows) {
     const aid = String(sr.app_id);
+    const dStr = sr.snapshot_date;
+    if (dStr) {
+      distinctDatesSet.add(dStr);
+      if (!earliestDate || dStr < earliestDate) earliestDate = dStr;
+      if (!latestDate || dStr > latestDate) latestDate = dStr;
+    }
     if (!snapsByApp.has(aid)) snapsByApp.set(aid, []);
     snapsByApp.get(aid).push({
-      date: sr.snapshot_date,
+      date: dStr,
       rating_count: Number(sr.rating_count || 0),
       rating: sr.rating !== null && sr.rating !== undefined ? Number(sr.rating) : null,
       search_rank: sr.best_search_rank !== null && sr.best_search_rank !== undefined ? Number(sr.best_search_rank) : null,
@@ -1382,7 +1584,22 @@ export async function getMoversAndShakersData(env, opts = {}) {
     });
   }
 
-  // 3. Pull candidate apps + best linked opportunity keyword
+  let multiPointApps = 0;
+  const multiSnapDeltaIds = [];
+  for (const [aid, pts] of snapsByApp.entries()) {
+    pts.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    if (pts.length >= 2 && pts[0].date !== pts[pts.length - 1].date) {
+      multiPointApps += 1;
+      if (
+        pts[pts.length - 1].rating_count > pts[0].rating_count ||
+        (pts[pts.length - 1].chart_rank && (!pts[0].chart_rank || pts[pts.length - 1].chart_rank < pts[0].chart_rank))
+      ) {
+        multiSnapDeltaIds.push(aid);
+      }
+    }
+  }
+
+  // 2. Pull bounded active candidate apps WITHOUT any correlated subqueries (eliminates 2.26M-row scan!)
   const where = ["a.country = ?"];
   const bindParams = [cc];
   if (category && category.toUpperCase() !== "ALL") {
@@ -1396,6 +1613,13 @@ export async function getMoversAndShakersData(env, opts = {}) {
     bindParams.push(qLike, qLike, qLike);
   }
 
+  const candidateLimit = Math.min(280, Math.max(80, limit * 3));
+  const deltaSample = multiSnapDeltaIds.slice(0, 60);
+  const deltaInClause =
+    deltaSample.length > 0
+      ? ` OR a.app_id IN (${deltaSample.map(() => "?").join(",")})`
+      : "";
+
   const appRows = (
     await env.DB.prepare(
       `SELECT a.app_id, a.name, a.subtitle, a.seller_name, a.seller_url,
@@ -1403,30 +1627,21 @@ export async function getMoversAndShakersData(env, opts = {}) {
               a.download_price, a.rating, a.rating_count, a.current_version_rating,
               a.age_days, a.days_since_update, a.best_chart_rank, a.best_chart_type,
               a.has_iap_badge, a.iap_tiers_json, a.est_monthly_written_reviews,
-              a.written_reviews_last_30d, a.store_url,
-              (SELECT r.keyword
-               FROM keyword_app_rankings r
-               JOIN keyword_tasks t ON t.keyword = r.keyword AND t.country = r.country
-               WHERE r.app_id = a.app_id AND r.country = a.country AND t.stage = 'DONE'
-               ORDER BY t.opportunity_score DESC, r.search_rank ASC
-               LIMIT 1) AS top_keyword,
-              (SELECT MIN(r2.search_rank)
-               FROM keyword_app_rankings r2
-               WHERE r2.app_id = a.app_id AND r2.country = a.country) AS current_best_srank
+              a.written_reviews_last_30d, a.store_url
        FROM apps a
        WHERE ${where.join(" AND ")}
          AND (
            COALESCE(a.est_monthly_written_reviews, 0) > 0
            OR a.best_chart_rank IS NOT NULL
-           OR (a.age_days IS NOT NULL AND a.age_days <= 150 AND COALESCE(a.rating_count, 0) >= 10)
-           OR EXISTS (
-             SELECT 1 FROM app_snapshots s
-             WHERE s.app_id = a.app_id AND s.country = a.country AND s.snapshot_date >= ?
-           )
+           OR (a.age_days IS NOT NULL AND a.age_days <= 150 AND COALESCE(a.rating_count, 0) >= 10)${deltaInClause}
          )
-       LIMIT 900`
+       ORDER BY COALESCE(a.est_monthly_written_reviews, 0) DESC,
+                CASE WHEN a.best_chart_rank IS NOT NULL THEN 0 ELSE 1 END ASC,
+                COALESCE(a.best_chart_rank, 999) ASC,
+                COALESCE(a.rating_count, 0) DESC
+       LIMIT ?`
     )
-      .bind(...bindParams, cutoffDate)
+      .bind(...bindParams, ...deltaSample, candidateLimit)
       .all()
   ).results || [];
 
@@ -1438,7 +1653,7 @@ export async function getMoversAndShakersData(env, opts = {}) {
     const pts = snapsByApp.get(aid) ? [...snapsByApp.get(aid)] : [];
     const curRatings = Number(a.rating_count || 0);
     const curChart = a.best_chart_rank !== null && a.best_chart_rank !== undefined ? Number(a.best_chart_rank) : null;
-    const curSrank = a.current_best_srank !== null && a.current_best_srank !== undefined ? Number(a.current_best_srank) : null;
+    const curSrank = pts.length > 0 ? pts[pts.length - 1].search_rank ?? null : null;
 
     // If `apps` has newer live state than the last recorded snapshot date, append virtual live point
     if (pts.length === 1 && pts[0].date !== todayIsoDate) {
@@ -1586,23 +1801,68 @@ export async function getMoversAndShakersData(env, opts = {}) {
       b.daily_rating_velocity - a.daily_rating_velocity
   );
 
-  return {
-    window_days: windowDays,
-    cutoff_date: cutoffDate,
-    telemetry: {
-      earliest_date: snapMetaRow?.earliest_date || null,
-      latest_date: snapMetaRow?.latest_date || null,
-      distinct_dates: Number(snapMetaRow?.distinct_dates || 0),
-      total_snapshot_rows: Number(snapMetaRow?.total_rows || 0),
-      multi_point_apps: Number(snapMetaRow?.multi_point_apps || 0),
+  const topMovers = movers.slice(0, limit);
+  // 3. Batch-resolve top_keyword & best_search_rank ONLY for the final `limit` items via idx_rankings_app_rank!
+  if (topMovers.length > 0) {
+    const winIds = topMovers.map((m) => m.app_id);
+    const ph = winIds.map(() => "?").join(",");
+    const rankRows = (
+      await env.DB.prepare(
+        `SELECT r.app_id, r.keyword, r.search_rank, t.stage, COALESCE(t.opportunity_score, 0) AS opp_score
+         FROM keyword_app_rankings r
+         LEFT JOIN keyword_tasks t ON t.keyword = r.keyword AND t.country = r.country
+         WHERE r.country = ? AND r.app_id IN (${ph})
+         ORDER BY r.search_rank ASC`
+      )
+        .bind(cc, ...winIds)
+        .all()
+    ).results || [];
+
+    const bestSrankMap = new Map();
+    const topKwMap = new Map();
+    for (const rr of rankRows) {
+      const aid = String(rr.app_id);
+      const sr = Number(rr.search_rank || 999);
+      if (!bestSrankMap.has(aid) || sr < bestSrankMap.get(aid)) {
+        bestSrankMap.set(aid, sr);
+      }
+      if (rr.stage === "DONE") {
+        const cur = topKwMap.get(aid);
+        const sc = Number(rr.opp_score || 0);
+        if (!cur || sc > cur.score || (sc === cur.score && sr < cur.rank)) {
+          topKwMap.set(aid, { keyword: rr.keyword, score: sc, rank: sr });
+        }
+      }
+    }
+    for (const m of topMovers) {
+      if (topKwMap.has(m.app_id)) m.top_keyword = topKwMap.get(m.app_id).keyword;
+      if (bestSrankMap.has(m.app_id) && !m.best_search_rank) {
+        m.best_search_rank = bestSrankMap.get(m.app_id);
+      }
+    }
+  }
+
+  return setIsolateCache(
+    movCacheKey,
+    {
+      window_days: windowDays,
+      cutoff_date: cutoffDate,
+      telemetry: {
+        earliest_date: earliestDate,
+        latest_date: latestDate,
+        distinct_dates: distinctDatesSet.size,
+        total_snapshot_rows: snapRows.length,
+        multi_point_apps: multiPointApps,
+      },
+      count: topMovers.length,
+      items: topMovers,
     },
-    count: Math.min(limit, movers.length),
-    items: movers.slice(0, limit),
-  };
+    180_000
+  );
 }
 
-export async function getDeveloperEmpiresData(env, opts = {}) {
-  await ensureD1Schema(env);
+export async function getDeveloperEmpiresData(rawEnv, opts = {}) {
+  const env = await ensureD1Schema(rawEnv);
   const cc = String(opts.country || env.DEFAULT_COUNTRY || "US").toUpperCase();
   const minApps = Math.max(2, Number(opts.min_apps || 2));
   const limit = Math.max(5, Math.min(120, Number(opts.limit || 50)));
@@ -1788,8 +2048,9 @@ function extractVersionHistoryFromSsrTree(root) {
   return found.slice(0, 30);
 }
 
-export async function refreshSingleAppSnapshotAtEdge(env, appId, country = "US") {
-  await ensureD1Schema(env);
+export async function refreshSingleAppSnapshotAtEdge(rawEnv, appId, country = "US") {
+  const env = await ensureD1Schema(rawEnv);
+  invalidateRadarCache();
   const cc = String(country || env.DEFAULT_COUNTRY || "US").toUpperCase();
   const aid = String(appId || "").trim();
   if (!/^\d+$/.test(aid)) {
@@ -1968,8 +2229,8 @@ export async function refreshSingleAppSnapshotAtEdge(env, appId, country = "US")
   };
 }
 
-export async function getAppTrajectoryDetail(env, appId, opts = {}) {
-  await ensureD1Schema(env);
+export async function getAppTrajectoryDetail(rawEnv, appId, opts = {}) {
+  const env = await ensureD1Schema(rawEnv);
   const cc = String(opts.country || env.DEFAULT_COUNTRY || "US").toUpperCase();
   const aid = String(appId || "").trim();
   if (!aid) return null;
@@ -2335,8 +2596,8 @@ export async function getAppTrajectoryDetail(env, appId, opts = {}) {
   };
 }
 
-export async function getTrackCompetitorArenaData(env, keyword, opts = {}) {
-  await ensureD1Schema(env);
+export async function getTrackCompetitorArenaData(rawEnv, keyword, opts = {}) {
+  const env = await ensureD1Schema(rawEnv);
   const cc = String(opts.country || env.DEFAULT_COUNTRY || "US").toUpperCase();
   const kwClean = String(keyword || "").trim().toLowerCase();
   if (!kwClean) return null;
@@ -2760,17 +3021,22 @@ export async function getTrackCompetitorArenaData(env, keyword, opts = {}) {
   };
 }
 
-export async function getAcquisitionTargetsData(env, opts = {}) {
-  await ensureD1Schema(env);
+export async function getAcquisitionTargetsData(rawEnv, opts = {}) {
+  const env = await ensureD1Schema(rawEnv);
   const cc = String(opts.country || env.DEFAULT_COUNTRY || "US").toUpperCase();
-  const strategy = String(opts.strategy || "ALL");
+  const strategy = String(opts.strategy || "ALL").toLowerCase() === "all" ? "ALL" : String(opts.strategy || "ALL");
   const category = String(opts.category || "ALL");
   const qLike = safeLikePattern(opts.q || "", 40);
   const limit = Math.max(10, Math.min(120, Number(opts.limit || 60)));
 
+  const acqCacheKey = `acq:${cc}:${strategy}:${category}:${qLike}:${limit}`;
+  const cachedAcq = getIsolateCache(acqCacheKey);
+  if (cachedAcq) return cachedAcq;
+
+  // Use idx_apps_country_ratings (country = ? AND rating_count >= 40 ORDER BY rating_count DESC) without COALESCE so SQLite stops early!
   const where = [
     "a.country = ?",
-    "COALESCE(a.rating_count, 0) >= 40",
+    "a.rating_count >= 40",
     "(a.has_iap_badge = 1 OR COALESCE(a.download_price, 0) > 0 OR a.best_chart_rank IS NOT NULL OR (a.iap_tiers_json IS NOT NULL AND a.iap_tiers_json != '[]'))",
     "(COALESCE(a.days_since_update, 0) >= 150 OR (a.rating IS NOT NULL AND a.rating > 0 AND a.rating < 4.25) OR (a.current_version_rating IS NOT NULL AND a.rating IS NOT NULL AND a.current_version_rating < a.rating - 0.2))",
   ];
@@ -2787,6 +3053,7 @@ export async function getAcquisitionTargetsData(env, opts = {}) {
     bindParams.push(qLike, qLike, qLike);
   }
 
+  const candidateCap = Math.min(220, Math.max(80, limit * 3));
   const rows = (
     await env.DB.prepare(
       `SELECT a.app_id, a.name, a.subtitle, a.seller_name, a.seller_url,
@@ -2796,23 +3063,76 @@ export async function getAcquisitionTargetsData(env, opts = {}) {
               a.age_days, a.days_since_update, a.version,
               a.best_chart_rank, a.best_chart_type,
               a.has_iap_badge, a.iap_tiers_json, a.missing_tier1_locales_json,
-              a.est_monthly_written_reviews, a.store_url,
-              (SELECT COUNT(*) FROM apps a2 WHERE a2.country = a.country AND a2.artist_id = a.artist_id) AS studio_app_count,
-              (SELECT COUNT(*) FROM pain_reviews p WHERE p.country = a.country AND p.app_id = a.app_id) AS pain_cnt,
-              (SELECT r.keyword
-               FROM keyword_app_rankings r
-               JOIN keyword_tasks t ON t.keyword = r.keyword AND t.country = r.country
-               WHERE r.app_id = a.app_id AND r.country = a.country AND t.stage = 'DONE'
-               ORDER BY t.opportunity_score DESC, r.search_rank ASC
-               LIMIT 1) AS top_keyword
+              a.est_monthly_written_reviews, a.store_url
        FROM apps a
        WHERE ${where.join(" AND ")}
-       ORDER BY COALESCE(a.rating_count, 0) DESC
-       LIMIT 360`
+       ORDER BY a.rating_count DESC
+       LIMIT ?`
     )
-      .bind(...bindParams)
+      .bind(...bindParams, candidateCap)
       .all()
   ).results || [];
+
+  // Batch-resolve studio_app_count, pain_cnt, and top_keyword in 3 tiny indexed queries instead of 3*360 correlated subqueries
+  let studioCountsMap = getIsolateCache(`studioCounts:${cc}`);
+  if (!studioCountsMap) {
+    const stRes = await env.DB.prepare(
+      "SELECT artist_id, COUNT(*) AS cnt FROM apps WHERE country = ? AND artist_id IS NOT NULL GROUP BY artist_id HAVING COUNT(*) >= 2"
+    )
+      .bind(cc)
+      .all();
+    studioCountsMap = new Map();
+    for (const sr of stRes.results || []) {
+      studioCountsMap.set(Number(sr.artist_id), Number(sr.cnt));
+    }
+    setIsolateCache(`studioCounts:${cc}`, studioCountsMap, 600_000);
+  }
+
+  const candIds = rows.map((r) => String(r.app_id));
+  const painCntMap = new Map();
+  const topKwMap = new Map();
+  if (candIds.length > 0) {
+    for (let i = 0; i < candIds.length; i += 80) {
+      const chunk = candIds.slice(i, i + 80);
+      const ph = chunk.map(() => "?").join(",");
+      const [pRes, kRes] = await Promise.all([
+        env.DB.prepare(
+          `SELECT app_id, COUNT(*) AS cnt FROM pain_reviews WHERE country = ? AND app_id IN (${ph}) GROUP BY app_id`
+        )
+          .bind(cc, ...chunk)
+          .all(),
+        env.DB.prepare(
+          `SELECT r.app_id, r.keyword, r.search_rank, COALESCE(t.opportunity_score, 0) AS opp_score
+           FROM keyword_app_rankings r
+           JOIN keyword_tasks t ON t.keyword = r.keyword AND t.country = r.country
+           WHERE r.country = ? AND r.app_id IN (${ph}) AND t.stage = 'DONE'`
+        )
+          .bind(cc, ...chunk)
+          .all(),
+      ]);
+      for (const pr of pRes.results || []) {
+        painCntMap.set(String(pr.app_id), Number(pr.cnt || 0));
+      }
+      for (const kr of kRes.results || []) {
+        const aid = String(kr.app_id);
+        const sc = Number(kr.opp_score || 0);
+        const sr = Number(kr.search_rank || 999);
+        const prev = topKwMap.get(aid);
+        if (!prev || sc > prev.score || (sc === prev.score && sr < prev.rank)) {
+          topKwMap.set(aid, { keyword: kr.keyword, score: sc, rank: sr });
+        }
+      }
+    }
+  }
+  for (const r of rows) {
+    const aid = String(r.app_id);
+    r.studio_app_count =
+      r.artist_id !== null && r.artist_id !== undefined
+        ? studioCountsMap.get(Number(r.artist_id)) || 1
+        : 1;
+    r.pain_cnt = painCntMap.get(aid) || 0;
+    r.top_keyword = topKwMap.get(aid)?.keyword || null;
+  }
 
   const targets = [];
   for (const r of rows) {
@@ -2954,16 +3274,20 @@ export async function getAcquisitionTargetsData(env, opts = {}) {
     0
   );
 
-  return {
-    count: Math.min(limit, targets.length),
-    summary: {
-      total_qualified: targets.length,
-      buyout_candidates: buyoutCount,
-      snipe_candidates: snipeCount,
-      total_distressed_net_arr_usd: totalDistressedArr,
+  return setIsolateCache(
+    acqCacheKey,
+    {
+      count: Math.min(limit, targets.length),
+      summary: {
+        total_qualified: targets.length,
+        buyout_candidates: buyoutCount,
+        snipe_candidates: snipeCount,
+        total_distressed_net_arr_usd: totalDistressedArr,
+      },
+      items: targets.slice(0, limit),
     },
-    items: targets.slice(0, limit),
-  };
+    180_000
+  );
 }
 
 

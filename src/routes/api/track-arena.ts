@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import {
   getTrackCompetitorArenaData,
   jsonResponse,
+  withRadarApiHandler,
 } from "../../lib/radar-service.js";
 
 export const Route = createFileRoute("/api/track-arena")({
@@ -15,14 +16,23 @@ export const Route = createFileRoute("/api/track-arena")({
         if (!keyword.trim()) {
           return jsonResponse({ error: "Missing keyword parameter" }, 400);
         }
-        const data = await getTrackCompetitorArenaData(env, keyword, {
-          country: sp.get("country") || (env as any).DEFAULT_COUNTRY || "US",
-          days: Number(sp.get("days") || 30),
-        });
-        if (!data) {
-          return jsonResponse({ error: `Keyword not found: ${keyword}` }, 404);
-        }
-        return jsonResponse(data);
+        return withRadarApiHandler(
+          env,
+          async (resolved) => {
+            const data = await getTrackCompetitorArenaData(resolved, keyword, {
+              country:
+                sp.get("country") || (resolved as any).DEFAULT_COUNTRY || "US",
+              days: Number(sp.get("days") || 30),
+            });
+            if (!data) {
+              throw Object.assign(new Error(`Keyword not found: ${keyword}`), {
+                httpStatus: 404,
+              });
+            }
+            return data;
+          },
+          180
+        );
       },
     },
   },

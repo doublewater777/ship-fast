@@ -244,6 +244,8 @@ Commands:
                                  Multi-app capital allocator simulation & LP IC memorandum
   asa-sync [--country US] [--verbose]
                                  Sync Official Apple Ads Search Popularity (SP 1-100) using .env credentials
+  l5-backfill [--asa-only] [--keywords "kw1,kw2"] [--top-n 6] [--force]
+                                 Backfill Apple L5 In-App Purchase price tiers & 1-5★ histograms + recalculate MRR
 `);
 }
 
@@ -266,6 +268,22 @@ async function main() {
       [path.join(__dirname, "sync_asa_popularity.mjs"), ...extra],
       { stdio: "inherit", cwd: REPO_ROOT }
     );
+    process.exit(res.status ?? 0);
+  }
+
+  if (cmd === "l5-backfill") {
+    const pyArgs = [path.join(__dirname, "backfill_l5_top5.py"), "--country", country];
+    if (flags["asa-only"]) pyArgs.push("--asa-only");
+    if (flags.keywords) pyArgs.push("--keywords", String(flags.keywords));
+    if (flags["top-n"]) pyArgs.push("--top-n", String(flags["top-n"]));
+    if (flags["min-score"]) pyArgs.push("--min-score", String(flags["min-score"]));
+    if (flags["limit-apps"]) pyArgs.push("--limit-apps", String(flags["limit-apps"]));
+    if (flags.workers) pyArgs.push("--workers", String(flags.workers));
+    if (flags["export-d1-sql"]) pyArgs.push("--export-d1-sql", String(flags["export-d1-sql"]));
+    if (flags["sync-remote-d1"]) pyArgs.push("--sync-remote-d1");
+    if (flags.force) pyArgs.push("--force");
+    if (flags["dry-run"]) pyArgs.push("--dry-run");
+    const res = spawnSync("python3", pyArgs, { stdio: "inherit", cwd: REPO_ROOT });
     process.exit(res.status ?? 0);
   }
 

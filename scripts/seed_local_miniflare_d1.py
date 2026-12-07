@@ -4,8 +4,9 @@ Fast (<1.5s) Local Miniflare D1 Seeder for `vite dev` / `wrangler dev`.
 
 Directly copies all lossless structured tables from `data/radar.sqlite` into
 every active Miniflare D1 SQLite database under
-`.wrangler/state/v3/d1/miniflare-D1DatabaseObject/`, populating `has_raw_*` and
-`r2_*_key` columns identically to `export_to_cloudflare.py`.
+`.wrangler/state/v3/d1/miniflare-D1DatabaseObject/`, populating `has_raw_*`,
+`r2_*_key`, and official Apple Ads `asa_*` columns identically to
+`export_to_cloudflare.py`.
 
 Because Miniflare / workerd opens D1 SQLite databases in WAL mode, committing
 via standard `sqlite3` is immediately visible to a running `npm run dev` server
@@ -29,6 +30,12 @@ D1_DIR = os.path.join(
 )
 MIGRATION_SQL = os.path.join(
     REPO_ROOT, "cloudflare", "migrations", "0001_init_radar.sql"
+)
+MIGRATION_ASA_SQL = os.path.join(
+    REPO_ROOT, "cloudflare", "migrations", "0002_add_asa_popularity.sql"
+)
+MIGRATION_OPT_SQL = os.path.join(
+    REPO_ROOT, "cloudflare", "migrations", "0003_optimize_d1_reads.sql"
 )
 WRANGLER_TOML = os.path.join(REPO_ROOT, "wrangler.toml")
 
@@ -64,6 +71,18 @@ def load_source_payload(src_path: str) -> dict[str, tuple[list[str], list[tuple]
     src.row_factory = sqlite3.Row
     try:
         payload: dict[str, tuple[list[str], list[tuple]]] = {}
+        src_tables = {
+            r[0]
+            for r in src.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+        src_kt_cols = {
+            r[1] for r in src.execute("PRAGMA table_info(keyword_tasks)").fetchall()
+        }
+        src_kh_cols = {
+            r[1] for r in src.execute("PRAGMA table_info(keyword_hints)").fetchall()
+        }
 
         kt_cols = [
             "keyword", "country", "seed_order", "source_seed", "category", "genre_id",
@@ -74,6 +93,8 @@ def load_source_payload(src_path: str) -> dict[str, tuple[list[str], list[tuple]
             "top5_missing_locale_avg", "max_monthly_reviews", "signal_types_json",
             "opportunity_score", "score_breakdown_json",
             "has_raw_hints", "has_raw_search", "r2_hints_key", "r2_search_key",
+            "asa_popularity", "asa_popularity_in_genre", "asa_rank_in_genre",
+            "asa_genre", "asa_popularity_source", "asa_fetched_at",
             "updated_at", "completed_at",
         ]
         kt_tuples = []
@@ -87,6 +108,16 @@ def load_source_payload(src_path: str) -> dict[str, tuple[list[str], list[tuple]
             d["has_raw_search"] = 1 if r2_search else 0
             d["r2_hints_key"] = r2_hints
             d["r2_search_key"] = r2_search
+            for asa_col in (
+                "asa_popularity",
+                "asa_popularity_in_genre",
+                "asa_rank_in_genre",
+                "asa_genre",
+                "asa_popularity_source",
+                "asa_fetched_at",
+            ):
+                if asa_col not in src_kt_cols:
+                    d[asa_col] = None
             kt_tuples.append(tuple(d.get(c) for c in kt_cols))
         payload["keyword_tasks"] = (kt_cols, kt_tuples)
 
@@ -132,11 +163,18 @@ def load_source_payload(src_path: str) -> dict[str, tuple[list[str], list[tuple]
             app_tuples.append(tuple(d.get(c) for c in app_cols))
         payload["apps"] = (app_cols, app_tuples)
 
+        kh_cols = [
+            "keyword", "country", "rank", "hint_term", "priority",
+            "is_enqueued", "raw_json", "asa_popularity", "captured_at",
+        ]
+        kh_sel = [c if c in src_kh_cols else f"NULL AS {c}" for c in kh_cols]
+        kh_rows = src.execute(f"SELECT {', '.join(kh_sel)} FROM keyword_hints").fetchall()
+        payload["keyword_hints"] = (
+            kh_cols,
+            [tuple(r[c] for c in kh_cols) for r in kh_rows],
+        )
+
         direct_tables = {
-            "keyword_hints": [
-                "keyword", "country", "rank", "hint_term", "priority",
-                "is_enqueued", "raw_json", "captured_at",
-            ],
             "keyword_app_rankings": [
                 "keyword", "country", "search_rank", "app_id",
                 "ranking_source", "captured_at",
@@ -155,6 +193,12 @@ def load_source_payload(src_path: str) -> dict[str, tuple[list[str], list[tuple]
                 "target_icon_url", "target_store_url", "raw_json", "captured_at",
             ],
         }
+        if "asa_search_terms" in src_tables:
+            direct_tables["asa_search_terms"] = [
+                "country", "genre", "search_term", "popularity_1_100",
+                "popularity_in_genre", "rank_in_genre", "popularity_1_5",
+                "period_start", "raw_json", "captured_at",
+            ]
         for tbl, cols in direct_tables.items():
             rows = src.execute(f"SELECT {', '.join(cols)} FROM {tbl}").fetchall()
             payload[tbl] = (cols, [tuple(r[c] for c in cols) for r in rows])
@@ -176,6 +220,24 @@ def load_source_payload(src_path: str) -> dict[str, tuple[list[str], list[tuple]
         src.close()
 
 
+def apply_asa_migration_idempotent(conn: sqlite3.Connection) -> None:
+    for mig_path in (MIGRATION_ASA_SQL, MIGRATION_OPT_SQL):
+        if not os.path.exists(mig_path):
+            continue
+        mig_sql = open(mig_path, encoding="utf-8").read()
+        for raw_stmt in mig_sql.split(";"):
+            stmt = "\n".join(
+                line for line in raw_stmt.splitlines() if not line.strip().startswith("--")
+            ).strip()
+            if not stmt:
+                continue
+            try:
+                conn.execute(stmt)
+            except sqlite3.OperationalError as exc:
+                if "duplicate column name" not in str(exc).lower():
+                    raise
+
+
 def seed_sqlite_file(
     sqlite_path: str,
     schema_sql: str,
@@ -186,6 +248,7 @@ def seed_sqlite_file(
         conn.execute("PRAGMA journal_mode = WAL;")
         conn.execute("PRAGMA synchronous = NORMAL;")
         conn.executescript(schema_sql)
+        apply_asa_migration_idempotent(conn)
 
         conn.execute("BEGIN;")
         for tbl, (cols, rows) in payload.items():
@@ -197,8 +260,12 @@ def seed_sqlite_file(
         conn.commit()
         conn.execute("PRAGMA wal_checkpoint(PASSIVE);")
 
+        asa_matched = conn.execute(
+            "SELECT COUNT(*) FROM keyword_tasks WHERE asa_popularity IS NOT NULL"
+        ).fetchone()[0]
         return {
             "keywords": conn.execute("SELECT COUNT(*) FROM keyword_tasks").fetchone()[0],
+            "asa_matched": asa_matched,
             "apps": conn.execute("SELECT COUNT(*) FROM apps").fetchone()[0],
             "pain_reviews": conn.execute("SELECT COUNT(*) FROM pain_reviews").fetchone()[0],
         }
@@ -216,8 +283,8 @@ def main() -> int:
         counts = seed_sqlite_file(path, schema_sql, payload)
         print(
             f"✓ Seeded {os.path.basename(path)} -> "
-            f"{counts['keywords']} keywords, {counts['apps']} apps, "
-            f"{counts['pain_reviews']} pain reviews"
+            f"{counts['keywords']} keywords ({counts['asa_matched']} official ASA), "
+            f"{counts['apps']} apps, {counts['pain_reviews']} pain reviews"
         )
     return 0
 
