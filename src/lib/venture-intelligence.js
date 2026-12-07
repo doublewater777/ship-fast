@@ -307,16 +307,27 @@ export function buildInvestorMemoMarkdown(detail, liveMarket, thesis, painCluste
   const baseScenario = thesis.scenarios[1];
   const breakoutScenario = thesis.scenarios[2];
 
+  const rep = detail?.replicability;
   const lines = [
     `# Investment & Venture Memo: ${kw.toUpperCase()} (iOS Subscription Utility)`,
     "",
-    "## 1. Executive Thesis",
-    `- **Target Track**: \`${kw}\` (${detail?.category || "Utilities"} · Opportunity Score **${score}/100**)`,
-    `- **Existing Top-5 Market Size**: **${formatCompactCount(liveMarket?.monthly_downloads_low)}–${formatCompactCount(liveMarket?.monthly_downloads_high)} downloads/mo** | **${formatCompactUsd(liveMarket?.mrr_low)}–${formatCompactUsd(liveMarket?.mrr_high)} MRR** (~${formatCompactUsd((liveMarket?.mrr_mid || 0) * 12)} ARR)`,
-    `- **Competitive Moat Fragility**: Median Top-20 review count is \`${detail?.median_rating_count || 0}\`; 90-day low-rating clone stampede count is \`${detail?.clone_stampede_count || 0}\`; \`${detail?.pain_target_count || 0}\` incumbents exhibit <4.0★ ratings or >9-month update stagnation.`,
+    "> **数据血统与审计口径声明 (Data Provenance Disclosure)**",
+    "> - **🍏 苹果官方实测 (Apple Official Raw)**: 评分数、星级、五星分布、内购档位定价、上架与断更天数、支持语系、榜单/搜索排名、同厂牌应用数及真实用户评论原文。",
+    "> - **🧠 AI 归因推演 (AI Synthesis)**: 机会总分、能不能跟红绿灯评级 (S/A/B/D)、五维起量渠道配比 (%)、差评痛点聚类及 ASO/StoreKit 蓝图。",
+    "> - **📐 模型区间估算 (Model Estimate)**: 月下载量、MRR/ARR 流水盘子、LTV/最高 CPT 出价及 4.2x 并购退出估值（苹果官方不公开竞品后台账单，按实测评论斜率×品类付费转化基准测算）。",
     "",
-    "## 2. Quantified Incumbent Failure Taxonomy (1–2★ Verified Reviews)",
-  ];
+    "## 1. Executive Thesis & Replicability Verdict",
+    `- **Target Track**: \`${kw}\` (${detail?.category || "Utilities"} · [🧠AI推演] Opportunity Score **${score}/100**)`,
+    rep
+      ? `- **Can We Follow ([🧠AI推演] 跟进红绿灯评级)**: **${rep.verdict_label}** (Score **${rep.score}/100** · 主导引擎 **${rep.dominant_engine?.label || ""} ~${rep.dominant_engine?.pct || 0}%**)`
+      : null,
+    rep ? `- **Growth Attribution Truth ([🧠AI推演])**: ${rep.how_they_grew_summary}` : null,
+    rep ? `- **Recommended Entry Playbook ([🧠AI推演])**: ${rep.follow_playbook}` : null,
+    `- **Existing Top-5 Market Size ([📐模型估算])**: **${formatCompactCount(liveMarket?.monthly_downloads_low)}–${formatCompactCount(liveMarket?.monthly_downloads_high)} downloads/mo** | **${formatCompactUsd(liveMarket?.mrr_low)}–${formatCompactUsd(liveMarket?.mrr_high)} MRR** (~${formatCompactUsd((liveMarket?.mrr_mid || 0) * 12)} ARR)`,
+    `- **Competitive Moat Fragility ([🍏官方实测])**: Median Top-20 review count is \`${detail?.median_rating_count || 0}\`; 90-day clone count is \`${detail?.clone_stampede_count || 0}\`; \`${detail?.pain_target_count || 0}\` incumbents exhibit <4.0★ ratings or >9-month update stagnation.`,
+    "",
+    "## 2. Quantified Incumbent Failure Taxonomy ([🧠AI聚类] 基于 [🍏官方实测] 1–2★ 差评)",
+  ].filter((x) => x !== null);
 
   if (painClusters.length > 0) {
     lines.push("| Failure Mode | Verified Complaints | Share | Counter-Positioning Wedge |", "| :- | -: | -: | :- |");
@@ -356,22 +367,26 @@ export function buildInvestorMemoMarkdown(detail, liveMarket, thesis, painCluste
 export function buildOpportunitiesCsv(items = []) {
   const headers = [
     "Rank",
-    "Keyword",
-    "Category",
-    "Depth",
-    "Win_Score",
-    "Signals",
-    "Top5_MRR_Low_USD",
-    "Top5_MRR_Mid_USD",
-    "Top5_MRR_High_USD",
-    "Top5_Monthly_Downloads_Mid",
-    "Median_Rating_Count",
-    "Pain_Target_Apps",
-    "Rising_Star_Apps",
-    "Clone_90d_Count",
-    "Missing_Tier1_Locales",
-    "Top1_Competitor",
-    "Top1_Rating",
+    "Official_Keyword",
+    "Official_Category",
+    "Official_Depth",
+    "AI_Win_Score",
+    "AI_Replicability_Grade",
+    "AI_Replicability_Score",
+    "AI_Dominant_Growth_Engine",
+    "AI_Follow_Playbook",
+    "AI_Signals",
+    "ModelEst_Top5_MRR_Low_USD",
+    "ModelEst_Top5_MRR_Mid_USD",
+    "ModelEst_Top5_MRR_High_USD",
+    "ModelEst_Top5_Monthly_Downloads_Mid",
+    "Official_Median_Rating_Count",
+    "Official_Pain_Target_Apps",
+    "Official_Rising_Star_Apps",
+    "Official_Clone_90d_Count",
+    "Official_Missing_Tier1_Locales",
+    "Official_Top1_Competitor",
+    "Official_Top1_Rating",
   ];
 
   const esc = (val) => {
@@ -384,12 +399,17 @@ export function buildOpportunitiesCsv(items = []) {
 
   const rows = items.map((it, idx) => {
     const top1 = (it.top_competitors || [])[0] || {};
+    const rep = it.replicability || {};
     return [
       idx + 1,
       it.keyword,
       it.category,
       it.depth || 0,
       Number(it.opportunity_score || 0).toFixed(1),
+      rep.grade || "",
+      rep.score ?? "",
+      rep.dominant_engine ? `${rep.dominant_engine.shortLabel}(${rep.dominant_engine.pct}%)` : "",
+      rep.follow_playbook || "",
       (it.signal_types || []).join("|"),
       it.market_estimate?.mrr_low || 0,
       it.market_estimate?.mrr_mid || 0,
@@ -715,15 +735,23 @@ export function buildExecutionBlueprint(detail, thesis, painClusters = []) {
 
 export function selectOptimalVentureBasket(items = [], maxCount = 5) {
   const candidates = (items || [])
-    .filter((it) => it && it.stage === "DONE" && Number(it.opportunity_score || 0) >= 50)
+    .filter(
+      (it) =>
+        it &&
+        it.stage === "DONE" &&
+        Number(it.opportunity_score || 0) >= 50 &&
+        it.replicability?.grade !== "D"
+    )
     .map((it) => {
       const score = Number(it.opportunity_score || 0);
+      const repScore = Number(it.replicability?.score || 65);
       const mrrMid = Number(it.market_estimate?.mrr_mid || 0);
       const clones = Number(it.clone_stampede_count || 0);
       const localeBonus = (it.missing_locales_hint || []).length * 2.5;
       const riskAdjustedAlpha =
-        score * 0.65 +
-        Math.min(35, Math.log10(mrrMid + 100) * 7.5) +
+        score * 0.45 +
+        repScore * 0.35 +
+        Math.min(35, Math.log10(mrrMid + 100) * 7.0) +
         localeBonus -
         clones * 4.5;
       return { item: it, alpha: riskAdjustedAlpha };

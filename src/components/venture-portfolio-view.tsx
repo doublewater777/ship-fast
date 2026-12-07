@@ -10,6 +10,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { toast } from "sonner";
+import { ProvenanceBadge } from "@/components/data-provenance-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -190,12 +191,18 @@ export function VenturePortfolioView({
         </CardContent>
       </Card>
 
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/25 bg-amber-500/[0.04] px-3 py-2 text-[11px] text-muted-foreground">
+        <ProvenanceBadge tier="estimated" compact={false} />
+        <span>本沙盘所有现金流曲线、回本月份、Net ARR 与并购退出回报倍数（MOIC）均为基于您下方滑块假设参数的<strong>财务漏斗推演模型</strong>，非苹果后台真实历史账单；标的选择由 <ProvenanceBadge tier="ai" /> 起量归因排除 D 级假蓝海后优选生成。</span>
+      </div>
+
       {/* Top 4 Fund-Level Financial KPI Cards */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Card className="border-emerald-500/25 bg-emerald-500/5">
           <CardContent className="p-3.5 space-y-1">
-            <div className="text-[11px] font-medium text-muted-foreground">
-              M{sim.horizon_months} 组合稳态净年化 (Net ARR)
+            <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-muted-foreground">
+              <span>M{sim.horizon_months} 组合稳态净年化 (Net ARR)</span>
+              <ProvenanceBadge tier="estimated" />
             </div>
             <div className="font-mono text-xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
               {formatCompactUsd(sim.ending_net_arr_usd)}

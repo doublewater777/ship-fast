@@ -21,7 +21,15 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppTrajectoryDialog } from "@/components/app-trajectory-dialog";
+import {
+  DataProvenanceDisclosureBar,
+  ProvenanceBadge,
+} from "@/components/data-provenance-badge";
 import { ExecutionBlueprintPanel } from "@/components/execution-blueprint-panel";
+import {
+  CompetitorGrowthStrip,
+  TrackReplicabilityBanner,
+} from "@/components/growth-attribution-card";
 import { TrackArenaPanel } from "@/components/track-arena-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -453,6 +461,8 @@ function OpportunityDetailPage() {
           </Card>
         ) : (
           <>
+            <DataProvenanceDisclosureBar />
+
             {/* Hero Track Overview */}
             <Card>
               <CardContent className="p-5 space-y-4">
@@ -467,6 +477,7 @@ function OpportunityDetailPage() {
                       </h1>
                     </div>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground tabular-nums">
+                      <ProvenanceBadge tier="official" />
                       <span>分类：{detail.category}</span>
                       <span>·</span>
                       <span>中位评分数：{detail.median_rating_count || 0}</span>
@@ -494,7 +505,7 @@ function OpportunityDetailPage() {
                     <span className="font-mono text-2xl font-bold leading-none tabular-nums">
                       {score.toFixed(1)}
                     </span>
-                    <span className="mt-1 text-[11px] opacity-85">胜率总分</span>
+                    <span className="mt-1 text-[11px] opacity-85">🧠 AI 胜率总分</span>
                   </div>
                 </div>
 
@@ -586,21 +597,26 @@ function OpportunityDetailPage() {
               </CardContent>
             </Card>
 
+            {detail.replicability ? (
+              <TrackReplicabilityBanner replicability={detail.replicability} />
+            ) : null}
+
             {/* Interactive Market TAM + Venture Unit Economics + Acquire.com Exit Valuation */}
             <Card>
               <CardHeader className="pb-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <CardTitle className="flex items-center gap-1.5">
+                    <CardTitle className="flex flex-wrap items-center gap-1.5">
                       <TrendingUp className="size-4 text-emerald-500" />
-                      赛道 TAM、ASA 买量盈亏红线与并购退出估值模拟器
+                      <span>赛道 TAM、ASA 买量盈亏红线与并购退出估值模拟器</span>
+                      <ProvenanceBadge tier="estimated" compact={false} />
                     </CardTitle>
                     <p className="mt-0.5 text-xs text-muted-foreground">
-                      联动 L3 评分数、L4 评论增速、L2 畅销榜与 L5 订阅档位，实时测算新包切入后的净 ARR 与 Acquire.com（4.2x ARR）数字资产估值
+                      苹果官方不对外披露竞品真实账单；以下基于 🍏 官方实测评论增速与内购价目表建模测算，可拖动滑块校准漏斗参数
                     </p>
                   </div>
-                  <Badge variant="violet" className="font-mono tabular-nums">
-                    已验证变现竞品 {liveMarket.monetized_apps}/
+                  <Badge variant="emerald" className="font-mono tabular-nums">
+                    🍏 官方实测含内购/付费竞品 {liveMarket.monetized_apps}/
                     {liveMarket.sample_apps} 款
                   </Badge>
                 </div>
@@ -610,8 +626,9 @@ function OpportunityDetailPage() {
                 {/* Top KPI Strip */}
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                   <div className="rounded-lg border border-border bg-muted/30 p-3.5 space-y-1">
-                    <div className="text-[11px] font-medium text-muted-foreground">
-                      Top-5 竞品月下载量池
+                    <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+                      <span>Top-5 竞品月下载量池</span>
+                      <ProvenanceBadge tier="estimated" />
                     </div>
                     <div className="font-mono text-lg font-bold tracking-tight tabular-nums">
                       {formatCompactCount(liveMarket.monthly_downloads_low)} –{" "}
@@ -1002,14 +1019,20 @@ function OpportunityDetailPage() {
                               ) : null}
                             </div>
 
-                            <div className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                              💰 内购与订阅：{iaps}
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                              <ProvenanceBadge tier="official" />
+                              <span>💰 官方内购价目：{iaps}</span>
                             </div>
+
+                            {c.growth_attribution ? (
+                              <CompetitorGrowthStrip attribution={c.growth_attribution} />
+                            ) : null}
 
                             {est ? (
                               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs">
+                                <ProvenanceBadge tier="estimated" />
                                 <span>
-                                  📥 估算月下载：
+                                  📥 模型估算月下载：
                                   <strong className="font-mono tabular-nums">
                                     {formatCompactCount(
                                       est.monthly_downloads_low
@@ -1022,7 +1045,7 @@ function OpportunityDetailPage() {
                                 </span>
                                 <span className="text-muted-foreground">·</span>
                                 <span>
-                                  💵 估算 MRR：
+                                  💵 模型估算 MRR：
                                   <strong className="font-mono text-emerald-700 dark:text-emerald-400 tabular-nums">
                                     {est.mrr_mid > 0
                                       ? `${formatCompactUsd(est.mrr_low)}–${formatCompactUsd(est.mrr_high)}/月`

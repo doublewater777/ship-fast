@@ -9,6 +9,10 @@
  */
 
 import {
+  analyzeCompetitorGrowth,
+  analyzeTrackReplicability,
+} from "./growth-attribution.js";
+import {
   aggregateMarketEstimate,
   estimateAppRevenue,
   formatCompactCount,
@@ -326,6 +330,7 @@ export async function getOpportunitiesData(env, opts = {}) {
   const minScore = Number(opts.min_score || 0);
   const minMrr = Number(opts.min_mrr || 0);
   const crowding = opts.crowding || "all";
+  const replicabilityFilter = String(opts.replicability || "ALL").toUpperCase();
   const stageMode = opts.stage || "SCANNED";
   const costProfile = opts.cost_profile || "ALL";
   const searchQ = opts.q || "";
@@ -440,7 +445,10 @@ export async function getOpportunitiesData(env, opts = {}) {
             a.file_size_bytes, SUBSTR(a.description, 1, 260) AS description_excerpt,
             a.best_chart_rank, a.best_chart_type, a.missing_tier1_locales_json,
             a.has_iap_badge, a.iap_tiers_json, a.est_monthly_written_reviews,
-            a.store_url,
+            a.editorial_items_json, a.store_url,
+            CASE WHEN a.artist_id IS NOT NULL THEN (
+              SELECT COUNT(*) FROM apps a2 WHERE a2.country = a.country AND a2.artist_id = a.artist_id
+            ) ELSE 1 END AS studio_app_count,
             CASE WHEN a.ipad_screenshot_urls_json IS NOT NULL AND a.ipad_screenshot_urls_json != '[]' THEN 1 ELSE 0 END AS has_ipad
      FROM keyword_app_rankings r
      JOIN apps a ON a.app_id = r.app_id AND a.country = r.country
@@ -462,25 +470,61 @@ export async function getOpportunitiesData(env, opts = {}) {
   }
 
   const quotesByApp = new Map();
+  const revSignalsByApp = new Map();
   if (neededAppIds.size > 0) {
-    const qRes = await env.DB.prepare(
-      `SELECT app_id, rating, title, body, version, days_ago
-       FROM (
-         SELECT app_id, rating, title, body, version, days_ago,
-                ROW_NUMBER() OVER (PARTITION BY app_id ORDER BY COALESCE(days_ago, 9999) ASC) AS rn
-         FROM pain_reviews
+    const [qRes, revChRes] = await Promise.all([
+      env.DB.prepare(
+        `SELECT app_id, rating, title, body, version, days_ago
+         FROM (
+           SELECT app_id, rating, title, body, version, days_ago,
+                  ROW_NUMBER() OVER (PARTITION BY app_id ORDER BY COALESCE(days_ago, 9999) ASC) AS rn
+           FROM pain_reviews
+           WHERE country = ?
+         )
+         WHERE rn <= 2`
+      )
+        .bind(cc)
+        .all(),
+      env.DB.prepare(
+        `SELECT app_id,
+                COUNT(*) AS total_checked,
+                SUM(CASE WHEN LOWER(body) LIKE '%tiktok%' OR LOWER(title) LIKE '%tiktok%' THEN 1 ELSE 0 END) AS tiktok,
+                SUM(CASE WHEN LOWER(body) LIKE '%reddit%' OR LOWER(title) LIKE '%reddit%' THEN 1 ELSE 0 END) AS reddit,
+                SUM(CASE WHEN LOWER(body) LIKE '%instagram%' OR LOWER(body) LIKE '%reels%' THEN 1 ELSE 0 END) AS instagram,
+                SUM(CASE WHEN LOWER(body) LIKE '%youtube%' THEN 1 ELSE 0 END) AS youtube,
+                SUM(CASE WHEN LOWER(body) LIKE '%saw an ad%' OR LOWER(body) LIKE '%from an ad%' OR LOWER(body) LIKE '%facebook ad%' OR LOWER(body) LIKE '%tiktok ad%' THEN 1 ELSE 0 END) AS ads
+         FROM app_reviews
          WHERE country = ?
-       )
-       WHERE rn <= 2`
-    )
-      .bind(cc)
-      .all();
+         GROUP BY app_id`
+      )
+        .bind(cc)
+        .all(),
+    ]);
 
     for (const qr of qRes.results || []) {
       const aid = String(qr.app_id);
       if (!neededAppIds.has(aid)) continue;
       if (!quotesByApp.has(aid)) quotesByApp.set(aid, []);
       quotesByApp.get(aid).push(qr);
+    }
+    for (const rc of revChRes.results || []) {
+      const aid = String(rc.app_id);
+      if (!neededAppIds.has(aid)) continue;
+      const tk = Number(rc.tiktok || 0);
+      const rd = Number(rc.reddit || 0);
+      const ig = Number(rc.instagram || 0);
+      const yt = Number(rc.youtube || 0);
+      const ad = Number(rc.ads || 0);
+      revSignalsByApp.set(aid, {
+        total_checked: Number(rc.total_checked || 0),
+        tiktok: tk,
+        reddit: rd,
+        instagram: ig,
+        youtube: yt,
+        ads: ad,
+        social_total: tk + rd + ig + yt,
+        quotes: [],
+      });
     }
   }
 
@@ -526,10 +570,18 @@ export async function getOpportunitiesData(env, opts = {}) {
         missing_tier1_locales: missingLocs,
         has_iap_badge: Boolean(a.has_iap_badge),
         iap_tiers: parseJsonCol(a.iap_tiers_json, []),
+        editorial_items: parseJsonCol(a.editorial_items_json, []),
+        studio_app_count: Number(a.studio_app_count || 1),
         est_monthly_written_reviews: a.est_monthly_written_reviews,
         store_url: a.store_url,
       };
       compEntry.revenue_estimate = estimateAppRevenue(compEntry);
+      compEntry.growth_attribution = analyzeCompetitorGrowth(
+        compEntry,
+        item.keyword,
+        [],
+        revSignalsByApp.get(String(a.app_id)) || null
+      );
       compCards.push(compEntry);
 
       const appQs = quotesByApp.get(String(a.app_id)) || [];
@@ -542,6 +594,11 @@ export async function getOpportunitiesData(env, opts = {}) {
 
     item.top_competitors = compCards.slice(0, 5);
     item.market_estimate = aggregateMarketEstimate(item.top_competitors);
+    item.replicability = analyzeTrackReplicability(
+      item,
+      item.top_competitors,
+      revSignalsByApp
+    );
     item.featured_pain_quote = featuredQuote;
     item.missing_locales_hint = missingUnion.slice(0, 5);
     item.cursor_brief_preview = buildCursorContextMarkdown(
@@ -558,8 +615,22 @@ export async function getOpportunitiesData(env, opts = {}) {
       (it) => Number(it.market_estimate?.mrr_mid || 0) >= minMrr
     );
   }
+  if (replicabilityFilter !== "ALL" && stageMode !== "PENDING") {
+    filteredItems = filteredItems.filter((it) => {
+      const g = it.replicability?.grade || "B";
+      if (replicabilityFilter === "SA") return g === "S" || g === "A";
+      return g === replicabilityFilter;
+    });
+  }
 
-  if (sortBy === "mrr_desc") {
+  if (sortBy === "replicability_desc") {
+    filteredItems.sort(
+      (a, b) =>
+        Number(b.replicability?.score || 0) -
+          Number(a.replicability?.score || 0) ||
+        Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0)
+    );
+  } else if (sortBy === "mrr_desc") {
     filteredItems.sort(
       (a, b) =>
         Number(b.market_estimate?.mrr_mid || 0) -
@@ -760,6 +831,7 @@ export async function getOpportunityDetailData(env, keyword, country = "US") {
       privacy_types: parseJsonCol(a.privacy_types_json, []),
       similar_apps: parseJsonCol(a.similar_apps_json, []),
       more_by_developer: parseJsonCol(a.more_by_developer_json, []),
+      editorial_items: parseJsonCol(a.editorial_items_json, []),
       featured_reviews: parseJsonCol(a.featured_reviews_json, []),
       capabilities: parseJsonCol(a.capabilities_json, {}),
       languages: parseJsonCol(a.languages_json, []),
@@ -784,12 +856,19 @@ export async function getOpportunityDetailData(env, keyword, country = "US") {
 
   for (const c of competitors) {
     c.revenue_estimate = estimateAppRevenue(c);
+    c.growth_attribution = analyzeCompetitorGrowth(
+      c,
+      kwClean,
+      task.search_hints
+    );
   }
 
   task.competitors = competitors;
   task.market_estimate = aggregateMarketEstimate(competitors);
+  task.replicability = analyzeTrackReplicability(task, competitors);
   task.all_pain_quotes = allQuotes;
-  task.cursor_context_markdown = buildCursorContextMarkdown(task, competitors, allQuotes);
+  const baseBrief = buildCursorContextMarkdown(task, competitors, allQuotes);
+  task.cursor_context_markdown = `${baseBrief}\n\n## 竞品起量归因与可跟进性判定 (Growth Attribution & Replicability)\n- **跟进红绿灯评级**: ${task.replicability.verdict_label}（可复制评分 ${task.replicability.score}/100）\n- **赛道起量真相**: ${task.replicability.how_they_grew_summary}\n- **推荐跟进姿势**: ${task.replicability.follow_playbook}\n- **流量结构配比**: ${(task.replicability.channel_mix || []).map((m) => `${m.shortLabel} ${m.pct}%`).join(" · ")}\n`;
   return task;
 }
 
@@ -2521,9 +2600,16 @@ export async function getTrackCompetitorArenaData(env, keyword, opts = {}) {
     );
     const vulnerabilityScore = Math.max(5, Math.min(96, 100 - moatComposite));
 
-    return {
+    const compWithRev = {
       ...parsedComp,
       revenue_estimate: revEst,
+      is_rising_star: isAppRisingStar(a),
+    };
+    const growthAttr = analyzeCompetitorGrowth(compWithRev, kwClean);
+
+    return {
+      ...compWithRev,
+      growth_attribution: growthAttr,
       pain_review_count: painCnt,
       has_multi_snapshot: hasAppMultiSnap,
       window_rating_gain: ratingGainWindow,
@@ -2591,11 +2677,16 @@ export async function getTrackCompetitorArenaData(env, keyword, opts = {}) {
         Math.log10(Number(a.revenue_estimate?.monthly_downloads_mid || 10) + 10)
   );
   const primaryTarget = snipeCandidates[0] || null;
+  const arenaReplicability = analyzeTrackReplicability(
+    { ...taskRow, market_estimate: { mrr_mid: totalMrr } },
+    competitors
+  );
 
   return {
     keyword: kwClean,
     category: taskRow.category,
     opportunity_score: Number(taskRow.opportunity_score || 0),
+    replicability: arenaReplicability,
     window_days: windowDays,
     window_start: dateAxis[0] || cutoffDate,
     window_end: dateAxis[dateAxis.length - 1] || todayStr,

@@ -9,6 +9,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
+import { ProvenanceBadge } from "@/components/data-provenance-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -73,6 +74,12 @@ export function ExecutionBlueprintPanel({
 
   return (
     <div className="space-y-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-violet-500/25 bg-violet-500/[0.04] px-3 py-2 text-[11px] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <ProvenanceBadge tier="ai" compact={false} />
+          <span>基于 🍏 官方实测 L1 搜索联想词与 L5 差评痛点反向生成 ASO 文案与 StoreKit 配置；ASA 推荐出价为 📐 模型测算值。</span>
+        </div>
+      </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SegmentedTabs
           ariaLabel="交付蓝图子模块"

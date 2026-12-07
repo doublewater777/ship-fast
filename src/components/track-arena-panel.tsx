@@ -8,6 +8,8 @@ import {
   Target,
   TrendingUp,
 } from "lucide-react";
+import { ProvenanceBadge } from "@/components/data-provenance-badge";
+import { TrackReplicabilityBanner } from "@/components/growth-attribution-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -190,11 +192,17 @@ export function TrackArenaPanel({
 
   return (
     <div className="space-y-3.5">
+      {arena.replicability ? (
+        <TrackReplicabilityBanner replicability={arena.replicability} />
+      ) : null}
       {/* HHI Market Concentration & #1 Snipe Target Banner */}
       <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
         <div className="rounded-xl border border-border bg-muted/30 p-3 space-y-1.5">
           <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-            <span className="font-medium">赛道垄断度指数 (HHI 集中度)</span>
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              赛道垄断度指数 (HHI)
+              <ProvenanceBadge tier="estimated" hint="基于模型测算的 Top-5 竞品营收/下载份额平方和计算" />
+            </span>
             <span className="font-mono font-bold text-foreground tabular-nums">
               HHI {conc.hhi_index || 0} · 榜首占 {conc.top1_mrr_share_pct || 0}%
             </span>

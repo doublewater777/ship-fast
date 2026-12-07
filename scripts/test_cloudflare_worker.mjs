@@ -413,6 +413,19 @@ test("Cloudflare Worker + D1 + R2 + Glisse Static Assets end-to-end verification
     const lpMemo = buildPortfolioIcDeckMarkdown(sim);
     assert(lpMemo.includes("ShipFast") && lpMemo.length > 200, "Expected LP IC Memorandum markdown");
 
+    // 7f. Test Growth Attribution & Replicability ("能不能跟" S/A/B/D Traffic-Light Engine)
+    assert(topJson.items[0].replicability && ["S", "A", "B", "D"].includes(topJson.items[0].replicability.grade), "Expected replicability grade on opportunity list item");
+    assert(Array.isArray(topJson.items[0].replicability.channel_mix) && topJson.items[0].replicability.channel_mix.length === 5, "Expected 5-engine channel mix");
+    assert(detailForBp.replicability && detailForBp.competitors[0].growth_attribution, "Expected competitor growth_attribution on detail");
+    const saResp = await worker.fetch(
+      new Request("http://edge.local/api/opportunities?replicability=SA&sort=replicability_desc"),
+      env,
+      {}
+    );
+    assert.equal(saResp.status, 200);
+    const saJson = await saResp.json();
+    assert(saJson.items.every((it) => it.replicability.grade === "S" || it.replicability.grade === "A"), "Expected SA filter to return only S/A tracks");
+
     // 8. Test Static Assets SPA fallback
     const spaResp = await worker.fetch(new Request("http://edge.local/"), env, {});
     assert.equal(spaResp.status, 200);

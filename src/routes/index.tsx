@@ -32,7 +32,16 @@ import {
   CommandPalette,
   type TerminalViewMode,
 } from "@/components/command-palette";
+import {
+  DataProvenanceDisclosureBar,
+  ProvenanceBadge,
+} from "@/components/data-provenance-badge";
 import { ExecutionBlueprintPanel } from "@/components/execution-blueprint-panel";
+import {
+  CompetitorGrowthStrip,
+  ReplicabilityBadge,
+  TrackReplicabilityBanner,
+} from "@/components/growth-attribution-card";
 import { TrackArenaPanel } from "@/components/track-arena-panel";
 import { VenturePortfolioView } from "@/components/venture-portfolio-view";
 import { Badge } from "@/components/ui/badge";
@@ -155,6 +164,14 @@ const CROWDING_ITEMS = [
   { value: "crowded", label: "🔴 踩踏红海（≥ 5 款）" },
 ];
 
+const REPLICABILITY_ITEMS = [
+  { value: "ALL", label: "全部评级（含避坑样本）" },
+  { value: "SA", label: "🟢 S+A 绿灯真可跟" },
+  { value: "S", label: "🟢 S级 闭眼必跟" },
+  { value: "B", label: "🟡 B级 带预算/内容跟" },
+  { value: "D", label: "🔴 D级 假蓝海避坑" },
+];
+
 const STAGE_ITEMS = [
   { value: "SCANNED", label: "已出分高价值赛道 (DONE)" },
   { value: "SKIPPED", label: "低信号过滤词 (SKIPPED)" },
@@ -163,13 +180,14 @@ const STAGE_ITEMS = [
 ];
 
 const SORT_ITEMS = [
-  { value: "score_desc", label: "按胜率总分（高 → 低）" },
-  { value: "mrr_desc", label: "按 Top-5 估算 MRR（高 → 低）" },
-  { value: "downloads_desc", label: "按 Top-5 估算月下载（高 → 低）" },
-  { value: "rising_desc", label: "按新秀黑马数与增速" },
-  { value: "pain_desc", label: "按痛点老品数（多 → 少）" },
-  { value: "demand_desc", label: "按近30天评论增速" },
-  { value: "median_ratings_asc", label: "按评分数门槛（低 → 高）" },
+  { value: "score_desc", label: "按 🧠 AI 胜率总分（高 → 低）" },
+  { value: "replicability_desc", label: "按 🧠 AI 可跟进评分（高 → 低）" },
+  { value: "mrr_desc", label: "按 📐 估算 MRR（高 → 低）" },
+  { value: "downloads_desc", label: "按 📐 估算月下载（高 → 低）" },
+  { value: "rising_desc", label: "按 🍏 新秀黑马数与增速" },
+  { value: "pain_desc", label: "按 🍏 痛点老品数（多 → 少）" },
+  { value: "demand_desc", label: "按 🍏 近30天评论增速" },
+  { value: "median_ratings_asc", label: "按 🍏 实测评分数门槛（低 → 高）" },
 ];
 
 const MIN_MRR_ITEMS = [
@@ -300,6 +318,7 @@ function RadarHomePage() {
   const [minScore, setMinScore] = useState(0);
   const [minMrr, setMinMrr] = useState("0");
   const [crowding, setCrowding] = useState("all");
+  const [replicabilityFilter, setReplicabilityFilter] = useState("ALL");
   const [stage, setStage] = useState("SCANNED");
   const [sort, setSort] = useState("score_desc");
   const [q, setQ] = useState("");
@@ -372,6 +391,7 @@ function RadarHomePage() {
         min_score: String(minScore),
         min_mrr: minMrr,
         crowding,
+        replicability: replicabilityFilter,
         stage,
         sort,
         q: debouncedQ,
@@ -384,7 +404,7 @@ function RadarHomePage() {
     } finally {
       setLoadingList(false);
     }
-  }, [category, signalType, minScore, minMrr, crowding, stage, sort, debouncedQ]);
+  }, [category, signalType, minScore, minMrr, crowding, replicabilityFilter, stage, sort, debouncedQ]);
 
   const fetchEmpires = useCallback(async () => {
     setLoadingEmpires(true);
@@ -516,6 +536,7 @@ function RadarHomePage() {
     minScore === 0 &&
     minMrr === "0" &&
     crowding === "all" &&
+    replicabilityFilter === "ALL" &&
     stage === "SCANNED" &&
     sort === "score_desc" &&
     debouncedQ === "";
@@ -552,14 +573,25 @@ function RadarHomePage() {
         setMinScore(0);
         setMinMrr("0");
         setCrowding("all");
+        setReplicabilityFilter("ALL");
         setStage("SCANNED");
         setSort("score_desc");
+        if (resetToTable) setViewMode("table");
+      } else if (presetId === "must_follow") {
+        setSignalType("ALL");
+        setMinScore(55);
+        setMinMrr("0");
+        setCrowding("safe_only");
+        setReplicabilityFilter("SA");
+        setStage("SCANNED");
+        setSort("replicability_desc");
         if (resetToTable) setViewMode("table");
       } else if (presetId === "blue_ocean") {
         setSignalType("ALL");
         setMinScore(65);
         setMinMrr("0");
         setCrowding("safe_only");
+        setReplicabilityFilter("ALL");
         setStage("SCANNED");
         setSort("score_desc");
         if (resetToTable) setViewMode("table");
@@ -568,6 +600,7 @@ function RadarHomePage() {
         setMinScore(0);
         setMinMrr("25000");
         setCrowding("all");
+        setReplicabilityFilter("ALL");
         setStage("SCANNED");
         setSort("mrr_desc");
         if (resetToTable) setViewMode("table");
@@ -576,6 +609,7 @@ function RadarHomePage() {
         setMinScore(55);
         setMinMrr("0");
         setCrowding("safe_only");
+        setReplicabilityFilter("SA");
         setStage("SCANNED");
         setSort("pain_desc");
         if (resetToTable) setViewMode("table");
@@ -584,6 +618,7 @@ function RadarHomePage() {
         setMinScore(50);
         setMinMrr("0");
         setCrowding("all");
+        setReplicabilityFilter("SA");
         setStage("SCANNED");
         setSort("mrr_desc");
         if (resetToTable) setViewMode("table");
@@ -951,8 +986,9 @@ function RadarHomePage() {
           <Separator />
 
           <div className="px-2 space-y-2">
-            <div className="text-[11px] font-medium text-muted-foreground">
-              D1 + R2 无损资产仓底盘
+            <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+              <span>D1 + R2 实测资产仓</span>
+              <ProvenanceBadge tier="official" />
             </div>
             <div className="space-y-1.5 text-xs">
               <div className="flex items-center justify-between">
@@ -1159,13 +1195,16 @@ function RadarHomePage() {
               </div>
             ) : null}
 
+            {/* Explicit 3-Tier Data Provenance Audit Bar (Apple Official vs AI vs Model Estimate) */}
+            <DataProvenanceDisclosureBar />
+
             {/* Executive Alpha Macro Telemetry Ribbon */}
             <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               <Card className="bg-card/80">
                 <CardContent className="p-3.5 space-y-1">
-                  <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
-                    <span>当前覆盖赛道年化盘子 (Top-5 ARR)</span>
-                    <TrendingUp className="size-3.5 text-emerald-500" />
+                  <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-muted-foreground">
+                    <span className="truncate">赛道年化流水池 (Top-5 ARR)</span>
+                    <ProvenanceBadge tier="estimated" />
                   </div>
                   <div className="font-mono text-xl font-bold tracking-tight text-emerald-700 dark:text-emerald-400 tabular-nums">
                     {formatCompactUsd(macroMetrics.totalArrMid)}
@@ -1174,7 +1213,7 @@ function RadarHomePage() {
                     </span>
                   </div>
                   <div className="text-[11px] text-muted-foreground tabular-nums">
-                    单赛道 Top-5 均值 {formatCompactUsd(macroMetrics.avgMrr)}/月 ·{" "}
+                    模型均值 {formatCompactUsd(macroMetrics.avgMrr)}/月 ·{" "}
                     {macroMetrics.highMrrCount} 条超 $25k/月
                   </div>
                 </CardContent>
@@ -1183,22 +1222,22 @@ function RadarHomePage() {
               <Card
                 role="button"
                 tabIndex={0}
-                onClick={() => applyPreset("blue_ocean")}
+                onClick={() => applyPreset("must_follow")}
                 className="cursor-pointer bg-card/80 transition-colors hover:border-emerald-500/40"
               >
                 <CardContent className="p-3.5 space-y-1">
-                  <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
-                    <span>💎 蓝海高胜率狙击标的</span>
-                    <Sparkles className="size-3.5 text-blue-500" />
+                  <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-muted-foreground">
+                    <span className="truncate">🟢 绿灯真可跟标的</span>
+                    <ProvenanceBadge tier="ai" />
                   </div>
                   <div className="font-mono text-xl font-bold tracking-tight tabular-nums">
-                    {macroMetrics.blueOceanCount}
+                    {items.filter((x: any) => x.replicability?.grade === "S" || x.replicability?.grade === "A").length || macroMetrics.blueOceanCount}
                     <span className="ml-1.5 text-xs font-normal text-muted-foreground">
-                      条黄金赛道
+                      条 S/A 级赛道
                     </span>
                   </div>
                   <div className="text-[11px] text-muted-foreground">
-                    胜率总分 ≥ 65 分 且 90天跟风新包少于 3 款
+                    已剔除硬件绑定 / 巨头垄断 / 网红 IP 假蓝海 →
                   </div>
                 </CardContent>
               </Card>
@@ -1210,18 +1249,18 @@ function RadarHomePage() {
                 className="cursor-pointer bg-card/80 transition-colors hover:border-emerald-500/40"
               >
                 <CardContent className="p-3.5 space-y-1">
-                  <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
-                    <span>⚡ 7–30天竞品异动飙升雷达</span>
-                    <Activity className="size-3.5 text-emerald-500" />
+                  <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-muted-foreground">
+                    <span className="truncate">⚡ 竞品异动时序快照</span>
+                    <ProvenanceBadge tier="official" />
                   </div>
                   <div className="font-mono text-xl font-bold tracking-tight tabular-nums">
                     {snapTelemetry?.total_snapshot_rows || 4648}
                     <span className="ml-1.5 text-xs font-normal text-muted-foreground">
-                      条时序快照
+                      条实测快照
                     </span>
                   </div>
                   <div className="text-[11px] text-muted-foreground">
-                    实时监测评分数激增、新晋冲榜与搜词排名跃迁 →
+                    苹果官方评分数激增、冲榜与搜词跃迁实测 →
                   </div>
                 </CardContent>
               </Card>
@@ -1233,18 +1272,18 @@ function RadarHomePage() {
                 className="cursor-pointer bg-card/80 transition-colors hover:border-violet-500/40"
               >
                 <CardContent className="p-3.5 space-y-1">
-                  <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
-                    <span>🐋 多包矩阵工作室帝国</span>
-                    <Building2 className="size-3.5 text-violet-500" />
+                  <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-muted-foreground">
+                    <span className="truncate">🐋 多包矩阵开发者</span>
+                    <ProvenanceBadge tier="official" />
                   </div>
                   <div className="font-mono text-xl font-bold tracking-tight tabular-nums">
                     {stats?.multi_app_developers || 0}
                     <span className="ml-1.5 text-xs font-normal text-muted-foreground">
-                      家闷声印钞厂牌
+                      家实测厂牌
                     </span>
                   </div>
                   <div className="text-[11px] text-muted-foreground">
-                    点击透视单厂牌多 App 订阅矩阵与软肋靶子 →
+                    基于官方 artistId 聚合多包厂牌产品线 →
                   </div>
                 </CardContent>
               </Card>
@@ -1255,6 +1294,7 @@ function RadarHomePage() {
               <div className="flex flex-wrap items-center gap-1.5">
                 {[
                   { id: "all", label: "全部已扫赛道" },
+                  { id: "must_follow", label: "🟢 S/A级真可跟 (去假蓝海)" },
                   { id: "blue_ocean", label: "💎 蓝海狙击 (≥65分·低拥挤)" },
                   { id: "cash_cow", label: "💰 现金流富矿 (MRR ≥$25k)" },
                   { id: "pain_snipe", label: "🔥 老品口碑崩盘" },
@@ -1759,12 +1799,12 @@ function RadarHomePage() {
                       <table className="w-full border-collapse text-left text-xs">
                         <thead>
                           <tr className="border-b border-border bg-muted/40 text-[11px] font-medium text-muted-foreground">
-                            <th className="py-2.5 pl-4 pr-2">猎物 App / 厂牌</th>
-                            <th className="px-2 py-2.5">战术剧本 & 软肋诊断</th>
-                            <th className="px-2 py-2.5 text-right">估算净现金流 (Net ARR)</th>
-                            <th className="px-2 py-2.5 text-right">受损抄底估值 (1.8–2.9x)</th>
-                            <th className="px-2 py-2.5 text-right">翻新退出估值 (4.2x)</th>
-                            <th className="px-2 py-2.5 text-right">ASA 截胡最高 CPT</th>
+                            <th className="py-2.5 pl-4 pr-2">🍏 实测猎物 App / 厂牌</th>
+                            <th className="px-2 py-2.5">🧠 AI 剧本 & 🍏 断更/语系实测</th>
+                            <th className="px-2 py-2.5 text-right">📐 估算净流水 (Net ARR)</th>
+                            <th className="px-2 py-2.5 text-right">📐 抄底估值 (1.8–2.9x)</th>
+                            <th className="px-2 py-2.5 text-right">📐 翻新退出估值 (4.2x)</th>
+                            <th className="px-2 py-2.5 text-right">📐 ASA 截胡最高 CPT</th>
                             <th className="py-2.5 pl-2 pr-4 text-right">尽调动作</th>
                           </tr>
                         </thead>
@@ -2175,6 +2215,21 @@ function RadarHomePage() {
 
                       <div className="space-y-1">
                         <label className="block text-[11px] text-muted-foreground">
+                          🧠 能不能跟 (AI红绿灯)
+                        </label>
+                        <Select
+                          ariaLabel="能不能跟红绿灯筛选"
+                          items={REPLICABILITY_ITEMS}
+                          value={replicabilityFilter}
+                          onValueChange={(v) => {
+                            setActivePreset("custom");
+                            setReplicabilityFilter(v);
+                          }}
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="block text-[11px] text-muted-foreground">
                           数据队列阶段
                         </label>
                         <Select
@@ -2242,20 +2297,20 @@ function RadarHomePage() {
                         <thead>
                           <tr className="border-b border-border bg-muted/45 text-[11px] font-medium text-muted-foreground">
                             <th className="py-2.5 pl-4 pr-2 w-10">#</th>
-                            <th className="py-2.5 px-2.5">赛道关键词 & 品类</th>
-                            <th className="py-2.5 px-2.5 w-28">胜率总分</th>
-                            <th className="py-2.5 px-2.5">核心套利信号</th>
+                            <th className="py-2.5 px-2.5">🍏 实测词根 & 品类</th>
+                            <th className="py-2.5 px-2.5 w-28">🧠 AI 胜率分</th>
+                            <th className="py-2.5 px-2.5">🧠 能不能跟 & 起量引擎</th>
                             <th className="py-2.5 px-2.5 text-right">
-                              Top-5 估算月流水 (MRR)
+                              📐 模型估算月流水
                             </th>
                             <th className="py-2.5 px-2.5 text-right">
-                              评论门槛
+                              🍏 中位评论
                             </th>
                             <th className="py-2.5 px-2.5 text-center">
-                              90天拥挤度
+                              🍏 90天新包
                             </th>
-                            <th className="py-2.5 px-2.5">缺失高净值语系</th>
-                            <th className="py-2.5 px-2.5">榜首竞品基准</th>
+                            <th className="py-2.5 px-2.5">🍏 缺失语系</th>
+                            <th className="py-2.5 px-2.5">🍏 榜首实测基准</th>
                             <th className="py-2.5 pl-2 pr-4 text-right">
                               投研动作
                             </th>
@@ -2333,28 +2388,37 @@ function RadarHomePage() {
                                 </td>
 
                                 <td className="py-2.5 px-2.5">
-                                  <div className="flex flex-wrap gap-1">
-                                    {sigs.length === 0 ? (
-                                      <span className="text-[11px] text-muted-foreground">
-                                        常规监测
-                                      </span>
-                                    ) : (
-                                      sigs.map((k) => {
-                                        const meta = SIGNAL_META[k] || {
-                                          text: k,
-                                          variant: "secondary" as const,
-                                        };
-                                        return (
-                                          <Badge
-                                            key={k}
-                                            variant={meta.variant}
-                                            className="px-1.5 py-0 text-[10px]"
-                                          >
-                                            {meta.text}
-                                          </Badge>
-                                        );
-                                      })
-                                    )}
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    {!isPending && item.replicability ? (
+                                      <ReplicabilityBadge
+                                        replicability={item.replicability}
+                                        compact
+                                      />
+                                    ) : null}
+                                    {!isPending && item.replicability?.dominant_engine ? (
+                                      <Badge
+                                        variant="outline"
+                                        className="px-1.5 py-0 text-[10px]"
+                                        title={`[AI推演] ${item.replicability.how_they_grew_summary}`}
+                                      >
+                                        {item.replicability.dominant_engine.shortLabel} ~{item.replicability.dominant_engine.pct}%
+                                      </Badge>
+                                    ) : null}
+                                    {sigs.slice(0, 2).map((k) => {
+                                      const meta = SIGNAL_META[k] || {
+                                        text: k,
+                                        variant: "secondary" as const,
+                                      };
+                                      return (
+                                        <Badge
+                                          key={k}
+                                          variant={meta.variant}
+                                          className="px-1.5 py-0 text-[10px]"
+                                        >
+                                          {meta.text}
+                                        </Badge>
+                                      );
+                                    })}
                                   </div>
                                 </td>
 
@@ -2583,11 +2647,23 @@ function RadarHomePage() {
                                 </div>
                               </div>
 
-                              {(sigs.length > 0 ||
+                              {(!isPending ||
+                                sigs.length > 0 ||
                                 item.market_estimate?.mrr_mid > 0 ||
                                 item.market_estimate?.monthly_downloads_mid >
                                   0) ? (
                                 <div className="flex flex-wrap gap-1.5 pt-1">
+                                  {!isPending && item.replicability ? (
+                                    <ReplicabilityBadge
+                                      replicability={item.replicability}
+                                      compact
+                                    />
+                                  ) : null}
+                                  {!isPending && item.replicability?.dominant_engine ? (
+                                    <Badge variant="outline">
+                                      🧠 {item.replicability.dominant_engine.label} ~{item.replicability.dominant_engine.pct}%
+                                    </Badge>
+                                  ) : null}
                                   {sigs.map((k) => {
                                     const meta = SIGNAL_META[k] || {
                                       text: k,
@@ -2602,10 +2678,10 @@ function RadarHomePage() {
                                   {item.market_estimate &&
                                   item.market_estimate.mrr_mid > 0 ? (
                                     <Badge
-                                      variant="emerald"
+                                      variant="amber"
                                       className="font-mono tabular-nums"
                                     >
-                                      💰 Top5 MRR:{" "}
+                                      📐 估算MRR:{" "}
                                       {formatCompactUsd(
                                         item.market_estimate.mrr_low
                                       )}
@@ -2622,7 +2698,7 @@ function RadarHomePage() {
                                       variant="secondary"
                                       className="font-mono tabular-nums"
                                     >
-                                      📥 Top5 月下载:{" "}
+                                      📐 估算下载:{" "}
                                       {formatCompactCount(
                                         item.market_estimate
                                           .monthly_downloads_low
@@ -2945,12 +3021,17 @@ function RadarHomePage() {
             </div>
           </div>
 
+          {/* Growth Attribution & Can-We-Follow Traffic Light Verdict */}
+          {activeDetail?.replicability && !loadingDetail ? (
+            <TrackReplicabilityBanner replicability={activeDetail.replicability} />
+          ) : null}
+
           {/* Quick Exit Valuation & ASA Ceiling Strip inside Drawer */}
           {activeVentureThesis && !loadingDetail ? (
-            <div className="grid grid-cols-3 gap-2.5 rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3 text-xs">
+            <div className="grid grid-cols-3 gap-2.5 rounded-xl border border-amber-500/25 bg-amber-500/[0.04] p-3 text-xs">
               <div>
-                <div className="text-[10.5px] text-muted-foreground">
-                  8% 基准份额稳态 ARR
+                <div className="flex items-center gap-1 text-[10.5px] text-muted-foreground">
+                  <span>📐 8% 份额估算 ARR</span>
                 </div>
                 <div className="font-mono text-sm font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
                   {formatCompactUsd(activeVentureThesis.scenarios[1].net_arr_usd)}/年
@@ -2958,7 +3039,7 @@ function RadarHomePage() {
               </div>
               <div>
                 <div className="text-[10.5px] text-muted-foreground">
-                  Acquire.com 退出估值 (4.2x)
+                  📐 预估退出估值 (4.2x)
                 </div>
                 <div className="font-mono text-sm font-bold tabular-nums">
                   {formatCompactUsd(
@@ -2968,7 +3049,7 @@ function RadarHomePage() {
               </div>
               <div>
                 <div className="text-[10.5px] text-muted-foreground">
-                  ASA 盈利点击出价上限 (CPT)
+                  📐 测算最高点击出价 (CPT)
                 </div>
                 <div className="font-mono text-sm font-bold tabular-nums">
                   ${activeVentureThesis.unit_economics.max_asa_cpt_usd} / tap
@@ -3086,11 +3167,16 @@ function RadarHomePage() {
                               </>
                             ) : null}
                           </div>
-                          <div className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                            💰 内购定价：{iaps}
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                            <ProvenanceBadge tier="official" />
+                            <span>💰 官方内购价目：{iaps}</span>
                           </div>
                         </div>
                       </div>
+
+                      {c.growth_attribution ? (
+                        <CompetitorGrowthStrip attribution={c.growth_attribution} />
+                      ) : null}
 
                       {c.rating_histogram ? (
                         <RatingHistogram histogram={c.rating_histogram} />

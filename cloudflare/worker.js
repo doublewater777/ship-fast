@@ -42,6 +42,7 @@ export default {
             min_score: Number(sp.get("min_score") || 0),
             min_mrr: Number(sp.get("min_mrr") || 0),
             crowding: sp.get("crowding") || "all",
+            replicability: sp.get("replicability") || "ALL",
             stage: sp.get("stage") || "SCANNED",
             cost_profile: sp.get("cost_profile") || "ALL",
             q: sp.get("q") || "",
