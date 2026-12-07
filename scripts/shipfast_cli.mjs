@@ -25,6 +25,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import {
   getAcquisitionTargetsData,
+  getAnomaliesData,
   getAppTrajectoryDetail,
   getMoversAndShakersData,
   getOpportunitiesData,
@@ -244,8 +245,16 @@ Commands:
                                  Multi-app capital allocator simulation & LP IC memorandum
   asa-sync [--country US] [--verbose]
                                  Sync Official Apple Ads Search Popularity (SP 1-100) using .env credentials
+  asa-discover [--top 35] [--scan-limit 15] [--min-sp 52] [--dry-run]
+                                 Reverse-discover high-SP non-brand utility tracks from 7,500 official ASA terms
   l5-backfill [--asa-only] [--keywords "kw1,kw2"] [--top-n 6] [--force]
                                  Backfill Apple L5 In-App Purchase price tiers & 1-5★ histograms + recalculate MRR
+  patrol [--limit 1200] [--l5-budget 25] [--sync-remote]
+                                 Run daily unattended time-series snapshot + 3-engine anomaly detector + CDC sync
+  anomalies [--type ALL|DARK_HORSE_BREAKOUT|PRICE_CHANGE|REVIEW_CRASH_SPIKE] [--limit 30] [--md]
+                                 Query multi-day breakout, price-change & review-crash anomalies
+  sync [--transport auto|http|wrangler|local-only] [--dry-run]
+                                 Incremental updated_at CDC second-level delta sync to local & remote Cloudflare D1
 `);
 }
 
@@ -268,6 +277,39 @@ async function main() {
       [path.join(__dirname, "sync_asa_popularity.mjs"), ...extra],
       { stdio: "inherit", cwd: REPO_ROOT }
     );
+    process.exit(res.status ?? 0);
+  }
+
+  if (cmd === "asa-discover") {
+    const pyArgs = [path.join(__dirname, "reverse_seed_from_asa.py"), "--country", country];
+    if (flags.top) pyArgs.push("--top", String(flags.top));
+    if (flags["min-sp"]) pyArgs.push("--min-sp", String(flags["min-sp"]));
+    if (flags["scan-limit"]) pyArgs.push("--scan-limit", String(flags["scan-limit"]));
+    if (flags["expand-hints"]) pyArgs.push("--expand-hints", String(flags["expand-hints"]));
+    if (flags["dry-run"]) pyArgs.push("--dry-run");
+    const res = spawnSync("python3", pyArgs, { stdio: "inherit", cwd: REPO_ROOT });
+    process.exit(res.status ?? 0);
+  }
+
+  if (cmd === "patrol") {
+    const pyArgs = [path.join(__dirname, "daily_patrol.py"), "--country", country];
+    if (flags.limit) pyArgs.push("--limit", String(flags.limit));
+    if (flags["l5-budget"]) pyArgs.push("--l5-budget", String(flags["l5-budget"]));
+    if (flags["skip-charts"]) pyArgs.push("--skip-charts");
+    if (flags["sync-remote"]) pyArgs.push("--sync-remote");
+    const res = spawnSync("python3", pyArgs, { stdio: "inherit", cwd: REPO_ROOT });
+    process.exit(res.status ?? 0);
+  }
+
+  if (cmd === "sync") {
+    const pyArgs = [path.join(__dirname, "push_delta_to_cloudflare.py"), "--country", country];
+    if (flags.transport) pyArgs.push("--transport", String(flags.transport));
+    if (flags.url) pyArgs.push("--url", String(flags.url));
+    if (flags.since) pyArgs.push("--since", String(flags.since));
+    if (flags.full) pyArgs.push("--full");
+    if (flags["init-watermark"]) pyArgs.push("--init-watermark");
+    if (flags["dry-run"]) pyArgs.push("--dry-run");
+    const res = spawnSync("python3", pyArgs, { stdio: "inherit", cwd: REPO_ROOT });
     process.exit(res.status ?? 0);
   }
 
@@ -508,7 +550,42 @@ async function main() {
         alert_type: flags.alert || "ALL",
         limit: Number(flags.limit || 15),
       });
-      console.log(JSON.stringify({ data_provenance_contract: PROVENANCE_CONTRACT, ...out }, null, 2));
+      if (asMd) {
+        console.log(`# Movers & Shakers (${out.telemetry?.earliest_date || "-"} -> ${out.telemetry?.latest_date || "-"}, ${out.telemetry?.distinct_dates || 0} snapshot dates, ${out.telemetry?.multi_point_apps || 0} multi-point apps)\n`);
+        console.log(`| # | 🍏 App | 🍏 Track | 🍏 Span | 🍏 Δ Ratings | 🍏 Daily Vel | 🍏 Δ Chart | 🧠 Alerts |`);
+        console.log(`| :- | :- | :- | -: | -: | -: | -: | :- |`);
+        out.items.forEach((m, idx) => {
+          console.log(
+            `| ${idx + 1} | ${m.name} | ${m.top_keyword || "-"} | ${m.span_days}d | +${m.rating_delta} | +${m.daily_rating_velocity}/d | ${m.chart_rank_delta > 0 ? `+${m.chart_rank_delta}` : "-"} | ${(m.alerts || []).join(",")} |`
+          );
+        });
+      } else {
+        console.log(JSON.stringify({ data_provenance_contract: PROVENANCE_CONTRACT, ...out }, null, 2));
+      }
+      return;
+    }
+
+    if (cmd === "anomalies") {
+      const out = await getAnomaliesData(env, {
+        country,
+        anomaly_type: flags.type || "ALL",
+        severity: flags.severity || "ALL",
+        days: Number(flags.days || 30),
+        limit: Number(flags.limit || 30),
+      });
+      if (asMd) {
+        console.log(`# ShipFast 3-Engine Time-Series Anomalies (${out.snapshot_series?.earliest_date || "-"} -> ${out.snapshot_series?.latest_date || "-"})\n`);
+        console.log(`| # | Severity | Type | 🍏 Track (ASA SP) | Headline |`);
+        console.log(`| :- | :- | :- | :- | :- |`);
+        out.items.forEach((a, idx) => {
+          const kwCell = a.primary_keyword
+            ? `${a.primary_keyword}${a.asa_popularity ? ` (SP ${a.asa_popularity})` : ""}`
+            : "-";
+          console.log(`| ${idx + 1} | ${a.severity} | ${a.anomaly_type} | ${kwCell} | ${a.headline} |`);
+        });
+      } else {
+        console.log(JSON.stringify({ data_provenance_contract: PROVENANCE_CONTRACT, ...out }, null, 2));
+      }
       return;
     }
 

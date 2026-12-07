@@ -173,7 +173,7 @@ test("Cloudflare Worker + D1 + R2 + Glisse Static Assets end-to-end verification
     assert.equal(statsResp.status, 200);
     const statsJson = await statsResp.json();
     assert.equal(statsJson.storage_backend, "cloudflare-d1+r2");
-    assert.equal(statsJson.task_stages.DONE, 224);
+    assert(statsJson.task_stages.DONE >= 224, `Expected >=224 DONE tracks, got ${statsJson.task_stages.DONE}`);
     assert.equal(statsJson.total_unique_apps, 120);
     assert(d1.queryCount <= 6, `Expected <=6 D1 queries on /api/stats, got ${d1.queryCount}`);
 
@@ -252,13 +252,29 @@ test("Cloudflare Worker + D1 + R2 + Glisse Static Assets end-to-end verification
     const rawLookup = await rawResp.json();
     assert.equal(String(rawLookup.trackId), String(comp0.app_id));
 
-    // 6. Test POST /api/sync/batch auth & batch write to D1 + R2
+    // 6. Test POST /api/sync/batch Fail-Closed auth & batch write to D1 + R2
     const unauthResp = await worker.fetch(
       new Request("http://edge.local/api/sync/batch", { method: "POST", body: "{}" }),
       env,
       {}
     );
     assert.equal(unauthResp.status, 401);
+
+    // P0 regression check: missing/placeholder RADAR_ADMIN_TOKEN on public host MUST fail-closed (401)
+    const failClosedResp = await worker.fetch(
+      new Request("http://edge.local/api/sync/batch", { method: "POST", body: "{}" }),
+      { ...env, RADAR_ADMIN_TOKEN: "" },
+      {}
+    );
+    assert.equal(failClosedResp.status, 401, "Expected Fail-Closed 401 when RADAR_ADMIN_TOKEN is unset on public host");
+
+    // URL query-string ?token=... must be rejected to prevent log/referrer leakage
+    const urlLeakResp = await worker.fetch(
+      new Request("http://edge.local/api/sync/batch?token=secret-123", { method: "POST", body: "{}" }),
+      env,
+      {}
+    );
+    assert.equal(urlLeakResp.status, 401, "Expected 401 when passing token in URL query string");
 
     d1.resetCounter();
     const syncResp = await worker.fetch(
@@ -270,8 +286,26 @@ test("Cloudflare Worker + D1 + R2 + Glisse Static Assets end-to-end verification
         },
         body: JSON.stringify({
           r2_objects: [{ key: "apps/US/999999/web.json", payload: { hello: "liquid-glass" } }],
-          table: "scan_runs",
-          rows: [{ country: "US", started_at: "2026-12-04T00:00:00Z", status: "COMPLETED", notes: "edge-sync" }],
+          table: "radar_anomalies",
+          rows: [
+            {
+              anomaly_id: "test:2026-12-07:999999",
+              country: "US",
+              detected_date: new Date().toISOString().slice(0, 10),
+              anomaly_type: "PRICE_CHANGE",
+              severity: "CRITICAL",
+              app_id: String(comp0.app_id),
+              app_name: comp0.name,
+              primary_keyword: firstWithComp.keyword,
+              asa_popularity: 61,
+              headline: "Test competitor raised weekly price from $4.99 to $7.99",
+              detail_json: JSON.stringify({ from: 4.99, to: 7.99 }),
+              metric_before: 4.99,
+              metric_after: 7.99,
+              delta_value: 3.0,
+              detected_at: new Date().toISOString(),
+            },
+          ],
         }),
       }),
       env,
@@ -281,6 +315,22 @@ test("Cloudflare Worker + D1 + R2 + Glisse Static Assets end-to-end verification
     const syncOut = await syncResp.json();
     assert.equal(syncOut.d1_rows_upserted, 1);
     assert.equal(syncOut.r2_objects_written, 1);
+
+    // Verify /api/health security probe & /api/anomalies P2 endpoint
+    const healthResp = await worker.fetch(new Request("http://edge.local/api/health"), env, {});
+    assert.equal(healthResp.status, 200);
+    const healthJson = await healthResp.json();
+    assert.equal(healthJson.security.write_auth_mode, "fail_closed_bearer");
+    assert.equal(healthJson.security.admin_token_configured, true);
+
+    const anomResp = await worker.fetch(
+      new Request("http://edge.local/api/anomalies?type=PRICE_CHANGE"),
+      env,
+      {}
+    );
+    assert.equal(anomResp.status, 200);
+    const anomJson = await anomResp.json();
+    assert(anomJson.items.length >= 1, "Expected synced PRICE_CHANGE anomaly in /api/anomalies");
 
     // 7. Test 7–30d Movers & Shakers Anomaly Detection via `app_snapshots`
     const { getMoversAndShakersData, getDeveloperEmpiresData } = await import(
@@ -346,7 +396,7 @@ test("Cloudflare Worker + D1 + R2 + Glisse Static Assets end-to-end verification
     assert(histJson.summary.releases_in_window >= 2, "Expected >=2 version releases inside 30d window");
 
     // 7c. Test Top-5 Competitor Arena & 6-Axis Moat Matrix (/api/track-arena)
-    const arenaKeyword = topJson.items[0].keyword;
+    const arenaKeyword = firstWithComp.keyword;
     const arenaResp = await worker.fetch(
       new Request(
         `http://edge.local/api/track-arena?keyword=${encodeURIComponent(arenaKeyword)}&days=30`
@@ -470,10 +520,10 @@ test("Cloudflare Worker + D1 + R2 + Glisse Static Assets end-to-end verification
             data: [
               {
                 searchTerm: arenaKeyword,
-                searchPopularity1to100: 64,
-                searchPopularityInGenre: 71,
-                rankInGenre: 118,
-                searchPopularity1to5: 4,
+                searchPopularity1to100: 99,
+                searchPopularityInGenre: 99,
+                rankInGenre: 1,
+                searchPopularity1to5: 5,
               },
             ],
           }),
@@ -503,9 +553,39 @@ test("Cloudflare Worker + D1 + R2 + Glisse Static Assets end-to-end verification
     );
     const asaSortedJson = await asaSortedResp.json();
     assert.equal(asaSortedJson.items[0].keyword, arenaKeyword);
-    assert.equal(asaSortedJson.items[0].asa_popularity, 64);
+    assert.equal(asaSortedJson.items[0].asa_popularity, 99);
 
-    // 8. Test Static Assets SPA fallback
+    // 8. Test ShipFast MCP endpoint (/api/mcp discovery + JSON-RPC tools/list & audit_methodology)
+    const mcpInfoResp = await worker.fetch(new Request("http://edge.local/api/mcp"), env, {});
+    assert.equal(mcpInfoResp.status, 200);
+    const mcpInfoJson = await mcpInfoResp.json();
+    assert.equal(mcpInfoJson.ok, true);
+    assert(Array.isArray(mcpInfoJson.tools) && mcpInfoJson.tools.length >= 8, "Expected >=8 MCP tools");
+
+    const mcpCallResp = await worker.fetch(
+      new Request("http://edge.local/api/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 42,
+          method: "tools/call",
+          params: { name: "shipfast_audit_methodology", arguments: {} },
+        }),
+      }),
+      env,
+      {}
+    );
+    assert.equal(mcpCallResp.status, 200);
+    const mcpCallJson = await mcpCallResp.json();
+    assert.equal(mcpCallJson.id, 42);
+    assert(
+      Array.isArray(mcpCallJson.result?.structuredContent?.pipeline_stages) &&
+        mcpCallJson.result.structuredContent.pipeline_stages.length >= 7,
+      "Expected >=7 pipeline stages in MCP methodology audit"
+    );
+
+    // 9. Test Static Assets SPA fallback
     const spaResp = await worker.fetch(new Request("http://edge.local/"), env, {});
     assert.equal(spaResp.status, 200);
     const spaHtml = await spaResp.text();

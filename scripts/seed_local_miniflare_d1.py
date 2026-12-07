@@ -37,6 +37,9 @@ MIGRATION_ASA_SQL = os.path.join(
 MIGRATION_OPT_SQL = os.path.join(
     REPO_ROOT, "cloudflare", "migrations", "0003_optimize_d1_reads.sql"
 )
+MIGRATION_CDC_SQL = os.path.join(
+    REPO_ROOT, "cloudflare", "migrations", "0004_system_cdc_and_anomalies.sql"
+)
 WRANGLER_TOML = os.path.join(REPO_ROOT, "wrangler.toml")
 
 
@@ -199,6 +202,21 @@ def load_source_payload(src_path: str) -> dict[str, tuple[list[str], list[tuple]
                 "popularity_in_genre", "rank_in_genre", "popularity_1_5",
                 "period_start", "raw_json", "captured_at",
             ]
+        if "app_price_snapshots" in src_tables:
+            direct_tables["app_price_snapshots"] = [
+                "app_id", "country", "snapshot_date", "download_price",
+                "has_iap_badge", "effective_monthly_usd", "min_sub_usd",
+                "max_sub_usd", "iap_count", "iap_fingerprint",
+                "iap_tiers_json", "version", "rating", "rating_count",
+                "low_star_30d", "captured_at",
+            ]
+        if "radar_anomalies" in src_tables:
+            direct_tables["radar_anomalies"] = [
+                "anomaly_id", "country", "detected_date", "anomaly_type",
+                "severity", "app_id", "app_name", "primary_keyword",
+                "asa_popularity", "headline", "detail_json",
+                "metric_before", "metric_after", "delta_value", "detected_at",
+            ]
         for tbl, cols in direct_tables.items():
             rows = src.execute(f"SELECT {', '.join(cols)} FROM {tbl}").fetchall()
             payload[tbl] = (cols, [tuple(r[c] for c in cols) for r in rows])
@@ -221,7 +239,7 @@ def load_source_payload(src_path: str) -> dict[str, tuple[list[str], list[tuple]
 
 
 def apply_asa_migration_idempotent(conn: sqlite3.Connection) -> None:
-    for mig_path in (MIGRATION_ASA_SQL, MIGRATION_OPT_SQL):
+    for mig_path in (MIGRATION_ASA_SQL, MIGRATION_OPT_SQL, MIGRATION_CDC_SQL):
         if not os.path.exists(mig_path):
             continue
         mig_sql = open(mig_path, encoding="utf-8").read()

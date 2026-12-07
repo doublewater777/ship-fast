@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Tooltip as BaseTooltip } from "@base-ui/react/tooltip";
 import {
   HeadContent,
   Outlet,
@@ -23,7 +24,9 @@ export const Route = createRootRoute({
 function RootComponent() {
   return (
     <RootDocument>
-      <Outlet />
+      <BaseTooltip.Provider delay={140} closeDelay={260}>
+        <Outlet />
+      </BaseTooltip.Provider>
       <Toaster position="bottom-right" richColors closeButton />
     </RootDocument>
   );

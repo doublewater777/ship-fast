@@ -2,8 +2,12 @@
 data/*.sqlite
 data/*.sqlite-shm
 data/*.sqlite-wal
+data/.cf_sync_state.json
 data/cloudflare_export/
 data/r2_cache/
+data/logs/
+data/reports/
+ops/*.plist
 
 # Secrets & Credentials (NEVER commit)
 .env

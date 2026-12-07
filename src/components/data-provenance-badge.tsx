@@ -1,6 +1,7 @@
 import React, { useState } from "react";
-import { ChevronDown, ChevronUp, ShieldCheck } from "lucide-react";
+import { BookOpen, ChevronDown, ChevronUp, ShieldCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { MetricAuditTooltip } from "./metric-audit-tooltip";
 
 export type ProvenanceTier = "official" | "ai" | "estimated";
 
@@ -11,6 +12,10 @@ const TIER_CONFIG: Record<
     shortLabel: string;
     className: string;
     defaultHint: string;
+    confidence: "high" | "medium";
+    source: string;
+    caveat: string;
+    hash: string;
   }
 > = {
   official: {
@@ -19,15 +24,23 @@ const TIER_CONFIG: Record<
     className:
       "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
     defaultHint:
-      "100% 来自 Apple 官方接口（Search / Lookup / RSS / Storefront L5）原始采集字段，零篡改零估算",
+      "100% 来自 Apple 官方接口（Search / Lookup / RSS / Storefront L5 / Apple Ads API）原始采集字段，零篡改零估算",
+    confidence: "high",
+    source: "Apple L1–L5 公开接口 + Apple Ads Platform API v1（US）",
+    caveat: "仅反映采集时刻的美区公开商店状态，任意数据均可点进 Apple 原始链接核对。",
+    hash: "lineage",
   },
   ai: {
-    label: "🧠 AI 归因推演",
-    shortLabel: "🧠 AI推演",
+    label: "🧠 规则/AI 推演",
+    shortLabel: "🧠 规则推演",
     className:
       "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300",
     defaultHint:
-      "由算法与 AI 基于苹果官方元数据、评论文本语义及厂牌关联图谱综合推演生成，供立项决策参考",
+      "由公开规则引擎与 AI 基于苹果官方元数据、评论文本语义及厂牌关联图谱综合推演生成，供立项决策参考",
+    confidence: "medium",
+    source: "Apple 实测特征 → 公开评分公式（scanner.py & growth-attribution.js）",
+    caveat: "非苹果官方标签，每条结论均公开计算权重，欢迎点击「完整链路」审阅与质疑。",
+    hash: "win-score",
   },
   estimated: {
     label: "📐 模型区间估算",
@@ -36,6 +49,10 @@ const TIER_CONFIG: Record<
       "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300",
     defaultHint:
       "苹果官方不对外公开竞品真实流水与下载量；该数值基于评论留存增速 × 行业品类付费转化漏斗模型测算",
+    confidence: "medium",
+    source: "L3/L4 评论增速 + L2 榜单 + L5 内购档位 → revenue-estimator.js",
+    caveat: "不含 AdMob 广告及 Web 订阅流水；可在赛道详情页拖动滑块调整全部假设参数。",
+    hash: "revenue-model",
   },
 };
 
@@ -52,17 +69,28 @@ export function ProvenanceBadge({
 }) {
   const cfg = TIER_CONFIG[tier];
   return (
-    <span
-      title={hint || cfg.defaultHint}
-      className={cn(
-        "inline-flex items-center rounded border px-1.5 py-0 font-sans font-medium whitespace-nowrap select-none cursor-help",
-        compact ? "text-[10px] leading-4" : "text-[11px] leading-5",
-        cfg.className,
-        className
-      )}
+    <MetricAuditTooltip
+      audit={{
+        title: cfg.label,
+        tier,
+        confidence: cfg.confidence,
+        confidenceReason: hint || cfg.defaultHint,
+        source: cfg.source,
+        caveat: cfg.caveat,
+        howItWorksHash: cfg.hash,
+      }}
     >
-      {compact ? cfg.shortLabel : cfg.label}
-    </span>
+      <span
+        className={cn(
+          "inline-flex items-center rounded border px-1.5 py-0 font-sans font-medium whitespace-nowrap select-none cursor-help",
+          compact ? "text-[10px] leading-4" : "text-[11px] leading-5",
+          cfg.className,
+          className
+        )}
+      >
+        {compact ? cfg.shortLabel : cfg.label}
+      </span>
+    </MetricAuditTooltip>
   );
 }
 
@@ -106,18 +134,27 @@ export function DataProvenanceDisclosureBar({
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-        >
-          <span>{expanded ? "收起口径明细" : "查看三类数据边界明细"}</span>
-          {expanded ? (
-            <ChevronUp className="size-3.5" />
-          ) : (
-            <ChevronDown className="size-3.5" />
-          )}
-        </button>
+        <div className="flex items-center gap-2">
+          <a
+            href="/how-it-works"
+            className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition-colors"
+          >
+            <BookOpen className="size-3 shrink-0" />
+            <span>How It Works · 评分机制 & 验真</span>
+          </a>
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+          >
+            <span>{expanded ? "收起口径明细" : "查看三类数据边界明细"}</span>
+            {expanded ? (
+              <ChevronUp className="size-3.5" />
+            ) : (
+              <ChevronDown className="size-3.5" />
+            )}
+          </button>
+        </div>
       </div>
 
       {expanded ? (

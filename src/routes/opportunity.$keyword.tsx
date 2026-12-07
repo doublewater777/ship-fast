@@ -4,6 +4,7 @@ import { createServerFn } from "@tanstack/react-start";
 import {
   Activity,
   ArrowLeft,
+  BookOpen,
   ChevronLeft,
   ChevronRight,
   Code2,
@@ -25,6 +26,13 @@ import {
   DataProvenanceDisclosureBar,
   ProvenanceBadge,
 } from "@/components/data-provenance-badge";
+import {
+  MetricAuditTooltip,
+  buildCompetitorMrrAudit,
+  buildMrrAudit,
+  buildSignalAudit,
+  buildWinScoreAudit,
+} from "@/components/metric-audit-tooltip";
 import { ExecutionBlueprintPanel } from "@/components/execution-blueprint-panel";
 import {
   CompetitorGrowthStrip,
@@ -398,6 +406,15 @@ function OpportunityDetailPage() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigate({ to: "/how-it-works" })}
+              title="查看完整评分机制、数据链路、确信度与现场验真器"
+            >
+              <BookOpen className="size-3.5 text-emerald-500" />
+              <span className="hidden lg:inline">How It Works</span>
+            </Button>
             <Button variant="outline" size="sm" onClick={sharePageLink}>
               <Share2 className="size-3.5" />
               <span className="hidden sm:inline">分享报告</span>
@@ -511,12 +528,14 @@ function OpportunityDetailPage() {
                     </div>
                   </div>
 
-                  <div className="flex flex-col items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2 text-emerald-700 dark:text-emerald-300">
-                    <span className="font-mono text-2xl font-bold leading-none tabular-nums">
-                      {score.toFixed(1)}
-                    </span>
-                    <span className="mt-1 text-[11px] opacity-85">🧠 AI 胜率总分</span>
-                  </div>
+                  <MetricAuditTooltip audit={buildWinScoreAudit(detail)}>
+                    <div className="flex flex-col items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2 text-emerald-700 dark:text-emerald-300">
+                      <span className="font-mono text-2xl font-bold leading-none tabular-nums">
+                        {score.toFixed(1)}
+                      </span>
+                      <span className="mt-1 text-[11px] opacity-85">🧠 AI 胜率总分</span>
+                    </div>
+                  </MetricAuditTooltip>
                 </div>
 
                 {sigs.length > 0 ? (
@@ -527,9 +546,11 @@ function OpportunityDetailPage() {
                         variant: "secondary" as const,
                       };
                       return (
-                        <Badge key={k} variant={meta.variant}>
-                          {meta.text}
-                        </Badge>
+                        <MetricAuditTooltip key={k} audit={buildSignalAudit(k, detail)}>
+                          <Badge variant={meta.variant}>
+                            {meta.text}
+                          </Badge>
+                        </MetricAuditTooltip>
                       );
                     })}
                   </div>
@@ -657,42 +678,78 @@ function OpportunityDetailPage() {
                     </div>
                   </div>
 
-                  <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-3.5 space-y-1">
-                    <div className="text-[11px] font-medium text-muted-foreground">
-                      Top-5 现有月流水池（
-                      {estParams.appleFeeMode === "gross"
-                        ? "Gross 总流水"
-                        : estParams.appleFeeMode === "net_15"
-                          ? "扣 15% 后净入"
-                          : "扣 30% 后净入"}
-                      ）
-                    </div>
-                    <div className="font-mono text-lg font-bold tracking-tight text-emerald-700 dark:text-emerald-300 tabular-nums">
-                      {formatCompactUsd(liveMarket.mrr_low)} –{" "}
-                      {formatCompactUsd(liveMarket.mrr_high)} / 月
-                    </div>
-                    <div className="text-[11px] text-muted-foreground">
-                      赛道年化规模约 {formatCompactUsd(liveMarket.mrr_mid * 12)} ARR
-                    </div>
-                  </div>
-
-                  {ventureThesis ? (
-                    <div className="rounded-lg border border-blue-500/25 bg-blue-500/5 p-3.5 space-y-1">
-                      <div className="text-[11px] font-medium text-muted-foreground">
-                        Apple Search Ads 买量盈亏天花板 (3x LTV:CAC)
-                      </div>
-                      <div className="font-mono text-lg font-bold tracking-tight text-blue-700 dark:text-blue-300 tabular-nums">
-                        CPT ≤ ${ventureThesis.unit_economics.max_asa_cpt_usd}{" "}
-                        <span className="text-xs font-normal text-muted-foreground">
-                          · CPA ≤ ${ventureThesis.unit_economics.max_cpa_usd}
+                  <MetricAuditTooltip
+                    audit={buildMrrAudit({
+                      ...detail,
+                      competitors: liveCompetitors,
+                      market_estimate: liveMarket,
+                    })}
+                    className="w-full"
+                  >
+                    <div className="w-full rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-3.5 space-y-1">
+                      <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+                        <span>
+                          Top-5 现有月流水池（
+                          {estParams.appleFeeMode === "gross"
+                            ? "Gross 总流水"
+                            : estParams.appleFeeMode === "net_15"
+                              ? "扣 15% 后净入"
+                              : "扣 30% 后净入"}
+                          ）
                         </span>
+                        <ProvenanceBadge tier="estimated" />
+                      </div>
+                      <div className="font-mono text-lg font-bold tracking-tight text-emerald-700 dark:text-emerald-300 tabular-nums">
+                        {formatCompactUsd(liveMarket.mrr_low)} –{" "}
+                        {formatCompactUsd(liveMarket.mrr_high)} / 月
                       </div>
                       <div className="text-[11px] text-muted-foreground">
-                        单付费订户净 LTV $
-                        {ventureThesis.unit_economics.net_ltv_usd} · 推荐年订 $
-                        {ventureThesis.paywall.annual_usd}/yr
+                        赛道年化规模约 {formatCompactUsd(liveMarket.mrr_mid * 12)} ARR（悬停看入参与确信度）
                       </div>
                     </div>
+                  </MetricAuditTooltip>
+
+                  {ventureThesis ? (
+                    <MetricAuditTooltip
+                      audit={{
+                        title: `ASA 买量盈亏红线（CPT ≤ $${ventureThesis.unit_economics.max_asa_cpt_usd}）`,
+                        tier: "estimated",
+                        confidence: "medium",
+                        confidenceReason:
+                          "按 3x LTV:CAC 机构安全边际与当前付费墙/转化率滑块实时推导。",
+                        source: "竞品定价基准 + 下方交互式假设滑块 → venture-intelligence.js",
+                        formula:
+                          "单付费净 LTV = 有效月价 × 续费乘数 × (1-抽成)；Max CPA = LTV ÷ 3；Max CPT = Max CPA × 商店页转化率",
+                        inputs: [
+                          { label: "单付费订户净 LTV", value: `$${ventureThesis.unit_economics.net_ltv_usd}` },
+                          { label: "最高获客成本 CPA", value: `$${ventureThesis.unit_economics.max_cpa_usd}` },
+                          { label: "最高点击出价 CPT", value: `$${ventureThesis.unit_economics.max_asa_cpt_usd}` },
+                          { label: "当前转化率 / 续费假设", value: `${estParams.conversionRatePct}% · ${estParams.renewalMultiplier}x` },
+                        ],
+                        caveat:
+                          "真实 ASA 竞价还取决于大词竞争烈度与 TTR 点击率，投放前需用小预算测实际 CPT。",
+                        howItWorksHash: "revenue-model",
+                      }}
+                      className="w-full"
+                    >
+                      <div className="w-full rounded-lg border border-blue-500/25 bg-blue-500/5 p-3.5 space-y-1">
+                        <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+                          <span>Apple Search Ads 买量盈亏天花板 (3x LTV:CAC)</span>
+                          <ProvenanceBadge tier="estimated" />
+                        </div>
+                        <div className="font-mono text-lg font-bold tracking-tight text-blue-700 dark:text-blue-300 tabular-nums">
+                          CPT ≤ ${ventureThesis.unit_economics.max_asa_cpt_usd}{" "}
+                          <span className="text-xs font-normal text-muted-foreground">
+                            · CPA ≤ ${ventureThesis.unit_economics.max_cpa_usd}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-muted-foreground">
+                          单付费订户净 LTV $
+                          {ventureThesis.unit_economics.net_ltv_usd} · 推荐年订 $
+                          {ventureThesis.paywall.annual_usd}/yr
+                        </div>
+                      </div>
+                    </MetricAuditTooltip>
                   ) : null}
                 </div>
 
@@ -1047,41 +1104,67 @@ function OpportunityDetailPage() {
                             {est ? (
                               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs">
                                 <ProvenanceBadge tier="estimated" />
-                                <span>
-                                  📥 模型估算月下载：
-                                  <strong className="font-mono tabular-nums">
-                                    {formatCompactCount(
-                                      est.monthly_downloads_low
-                                    )}
-                                    –
-                                    {formatCompactCount(
-                                      est.monthly_downloads_high
-                                    )}
-                                  </strong>
-                                </span>
-                                <span className="text-muted-foreground">·</span>
-                                <span>
-                                  💵 模型估算 MRR：
-                                  <strong className="font-mono text-emerald-700 dark:text-emerald-400 tabular-nums">
-                                    {est.mrr_mid > 0
-                                      ? `${formatCompactUsd(est.mrr_low)}–${formatCompactUsd(est.mrr_high)}/月`
-                                      : "免费/未抓内购"}
-                                  </strong>
-                                </span>
-                                {est.effective_monthly_price_usd > 0 ? (
-                                  <>
-                                    <span className="text-muted-foreground">
-                                      ·
+                                <MetricAuditTooltip audit={buildCompetitorMrrAudit(c, est)}>
+                                  <span className="inline-flex flex-wrap items-center gap-x-2">
+                                    <span>
+                                      📥 模型估算月下载：
+                                      <strong className="font-mono tabular-nums">
+                                        {formatCompactCount(
+                                          est.monthly_downloads_low
+                                        )}
+                                        –
+                                        {formatCompactCount(
+                                          est.monthly_downloads_high
+                                        )}
+                                      </strong>
                                     </span>
-                                    <span className="text-muted-foreground">
-                                      折合月均价 ${est.effective_monthly_price_usd}
+                                    <span className="text-muted-foreground">·</span>
+                                    <span>
+                                      💵 模型估算 MRR：
+                                      <strong className="font-mono text-emerald-700 dark:text-emerald-400 tabular-nums">
+                                        {est.mrr_mid > 0
+                                          ? `${formatCompactUsd(est.mrr_low)}–${formatCompactUsd(est.mrr_high)}/月`
+                                          : "免费/未抓内购"}
+                                      </strong>
                                     </span>
-                                  </>
-                                ) : null}
-                                <Badge variant="secondary" className="ml-auto">
-                                  {CONFIDENCE_TEXT[est.confidence] ||
-                                    est.confidence}
-                                </Badge>
+                                    {est.effective_monthly_price_usd > 0 ? (
+                                      <>
+                                        <span className="text-muted-foreground">
+                                          ·
+                                        </span>
+                                        <span className="text-muted-foreground">
+                                          折合月均价 ${est.effective_monthly_price_usd}
+                                        </span>
+                                      </>
+                                    ) : null}
+                                  </span>
+                                </MetricAuditTooltip>
+                                <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                                  <a
+                                    href={`https://itunes.apple.com/lookup?id=${c.app_id}&country=us`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20"
+                                  >
+                                    <span>核对 Apple Lookup</span>
+                                    <ExternalLink className="size-2.5" />
+                                  </a>
+                                  <a
+                                    href={`https://itunes.apple.com/us/rss/customerreviews/id=${c.app_id}/sortBy=mostRecent/json`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground hover:text-foreground hover:bg-accent"
+                                  >
+                                    <span>核对 RSS 评论</span>
+                                    <ExternalLink className="size-2.5" />
+                                  </a>
+                                  <MetricAuditTooltip audit={buildCompetitorMrrAudit(c, est)}>
+                                    <Badge variant="secondary">
+                                      {CONFIDENCE_TEXT[est.confidence] ||
+                                        est.confidence}
+                                    </Badge>
+                                  </MetricAuditTooltip>
+                                </div>
                               </div>
                             ) : null}
                           </div>

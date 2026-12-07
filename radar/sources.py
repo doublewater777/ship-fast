@@ -1512,6 +1512,7 @@ def fetch_single_app_ssr(
 
     sf = STOREFRONT_HEADERS.get(cc.upper(), STOREFRONT_HEADERS["US"])
     mz_url = f"https://itunes.apple.com/WebObjects/MZStore.woa/wa/viewSoftware?id={aid}&mt=8"
+    mz_rate_err: Optional[RateLimitHTTPError] = None
     try:
         mz_raw = _http_get(
             mz_url,
@@ -1526,8 +1527,8 @@ def fetch_single_app_ssr(
             )
             if parsed_mz is not None:
                 return parsed_mz
-    except RateLimitHTTPError:
-        raise
+    except RateLimitHTTPError as exc:
+        mz_rate_err = exc
     except Exception:  # noqa: BLE001
         pass
 
@@ -1553,7 +1554,8 @@ def fetch_single_app_ssr(
     except RateLimitHTTPError:
         raise
     except Exception:  # noqa: BLE001
-        pass
+        if mz_rate_err is not None:
+            raise mz_rate_err
     return None
 
 

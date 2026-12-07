@@ -288,6 +288,21 @@ def export_bundle(
                 "popularity_in_genre", "rank_in_genre", "popularity_1_5",
                 "period_start", "raw_json", "captured_at",
             ]
+        if "app_price_snapshots" in src_tables:
+            direct_tables["app_price_snapshots"] = [
+                "app_id", "country", "snapshot_date", "download_price",
+                "has_iap_badge", "effective_monthly_usd", "min_sub_usd",
+                "max_sub_usd", "iap_count", "iap_fingerprint",
+                "iap_tiers_json", "version", "rating", "rating_count",
+                "low_star_30d", "captured_at",
+            ]
+        if "radar_anomalies" in src_tables:
+            direct_tables["radar_anomalies"] = [
+                "anomaly_id", "country", "detected_date", "anomaly_type",
+                "severity", "app_id", "app_name", "primary_keyword",
+                "asa_popularity", "headline", "detail_json",
+                "metric_before", "metric_after", "delta_value", "detected_at",
+            ]
         for tbl, cols in direct_tables.items():
             t_rows = conn.execute(f"SELECT {', '.join(cols)} FROM {tbl}").fetchall()
             for r in t_rows:

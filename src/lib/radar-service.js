@@ -451,21 +451,80 @@ export function buildCursorContextMarkdown(task, competitors, painQuotes) {
   return lines.join("\n") + "\n";
 }
 
+function constantTimeEqual(aStr, bStr) {
+  const enc = new TextEncoder();
+  const a = enc.encode(String(aStr || ""));
+  const b = enc.encode(String(bStr || ""));
+  const maxLen = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < maxLen; i += 1) {
+    diff |= (a[i] || 0) ^ (b[i] || 0);
+  }
+  return diff === 0 && a.length > 0;
+}
+
+export function hasValidAdminToken(env) {
+  const raw = String(env?.RADAR_ADMIN_TOKEN || "").trim();
+  if (raw.length < 8) return false;
+  const lower = raw.toLowerCase();
+  if (
+    lower.includes("xxxx") ||
+    lower.includes("your-") ||
+    lower.includes("change-me") ||
+    lower.includes("placeholder")
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Production Fail-Closed Write Authorization:
+ * - Public internet / Cloudflare Edge requests ALWAYS require a valid `RADAR_ADMIN_TOKEN`
+ *   presented via `Authorization: Bearer <token>` or `X-Radar-Admin-Token: <token>`
+ *   verified in constant time (never URL query strings).
+ * - If `RADAR_ADMIN_TOKEN` is unconfigured, ONLY direct local loopback (`127.0.0.1` / `localhost`)
+ *   with zero Cloudflare proxy headers (`cf-connecting-ip` / `cf-ray`) is allowed.
+ */
 export function checkWriteAuth(request, env) {
-  const expected = env?.RADAR_ADMIN_TOKEN;
-  if (!expected) return true;
-  const auth = request.headers.get("Authorization") || "";
-  if (auth === `Bearer ${expected}`) return true;
-  const url = new URL(request.url);
-  return url.searchParams.get("token") === expected;
+  if (!request || typeof request.headers?.get !== "function") return false;
+  if (hasValidAdminToken(env)) {
+    const expected = String(env.RADAR_ADMIN_TOKEN).trim();
+    const auth = String(request.headers.get("Authorization") || "").trim();
+    if (auth.toLowerCase().startsWith("bearer ")) {
+      const provided = auth.slice(7).trim();
+      if (constantTimeEqual(provided, expected)) return true;
+    }
+    const headerTok = String(request.headers.get("X-Radar-Admin-Token") || "").trim();
+    if (headerTok && constantTimeEqual(headerTok, expected)) return true;
+    return false;
+  }
+
+  // Fail-closed whenever Cloudflare edge headers exist or host is non-loopback
+  if (request.headers.get("cf-connecting-ip") || request.headers.get("cf-ray")) {
+    return false;
+  }
+  try {
+    const url = new URL(request.url);
+    const host = String(url.hostname || "").toLowerCase();
+    return host === "127.0.0.1" || host === "localhost" || host === "[::1]";
+  } catch {
+    return false;
+  }
 }
 
 let _schemaReady = false;
 
-const COVERING_INDEX_STMTS = [
+const SYSTEM_V4_TABLE_AND_INDEX_STMTS = [
+  "CREATE TABLE IF NOT EXISTS app_price_snapshots (app_id TEXT NOT NULL, country TEXT NOT NULL, snapshot_date TEXT NOT NULL, download_price REAL DEFAULT 0.0, has_iap_badge INTEGER DEFAULT 0, effective_monthly_usd REAL DEFAULT 0.0, min_sub_usd REAL, max_sub_usd REAL, iap_count INTEGER DEFAULT 0, iap_fingerprint TEXT NOT NULL DEFAULT '', iap_tiers_json TEXT, version TEXT, rating REAL, rating_count INTEGER DEFAULT 0, low_star_30d INTEGER DEFAULT 0, captured_at TEXT NOT NULL, PRIMARY KEY (app_id, country, snapshot_date))",
+  "CREATE TABLE IF NOT EXISTS radar_anomalies (anomaly_id TEXT NOT NULL, country TEXT NOT NULL, detected_date TEXT NOT NULL, anomaly_type TEXT NOT NULL, severity TEXT NOT NULL DEFAULT 'HIGH', app_id TEXT NOT NULL, app_name TEXT, primary_keyword TEXT, asa_popularity INTEGER, headline TEXT NOT NULL, detail_json TEXT, metric_before REAL, metric_after REAL, delta_value REAL, detected_at TEXT NOT NULL, PRIMARY KEY (anomaly_id, country))",
   "CREATE INDEX IF NOT EXISTS idx_rankings_app_rank ON keyword_app_rankings (country, app_id, search_rank ASC, keyword)",
   "CREATE INDEX IF NOT EXISTS idx_snapshots_country_date ON app_snapshots (country, snapshot_date DESC, app_id, rating_count, rating, best_search_rank, chart_rank, chart_type)",
   "CREATE INDEX IF NOT EXISTS idx_apps_country_ratings ON apps (country, rating_count DESC, app_id)",
+  "CREATE INDEX IF NOT EXISTS idx_kt_updated_at ON keyword_tasks (country, updated_at)",
+  "CREATE INDEX IF NOT EXISTS idx_apps_updated_at ON apps (country, updated_at)",
+  "CREATE INDEX IF NOT EXISTS idx_price_snaps_app_date ON app_price_snapshots (country, app_id, snapshot_date DESC)",
+  "CREATE INDEX IF NOT EXISTS idx_anomalies_date ON radar_anomalies (country, detected_date DESC, anomaly_type, severity)",
 ];
 
 export async function ensureD1Schema(rawEnv) {
@@ -478,7 +537,21 @@ export async function ensureD1Schema(rawEnv) {
   if (_schemaReady) return env;
   try {
     await env.DB.prepare("SELECT asa_popularity FROM keyword_tasks LIMIT 1").first();
-    await env.DB.batch(COVERING_INDEX_STMTS.map((s) => env.DB.prepare(s)));
+    try {
+      await env.DB.batch(SYSTEM_V4_TABLE_AND_INDEX_STMTS.map((s) => env.DB.prepare(s)));
+    } catch (ddlErr) {
+      const ddlMsg = String(ddlErr?.message || ddlErr || "").toLowerCase();
+      if (
+        ddlMsg.includes("write limit") ||
+        ddlMsg.includes("exceeded") ||
+        ddlMsg.includes("readonly") ||
+        ddlMsg.includes("7500")
+      ) {
+        // Read queries must remain available even if D1 free-tier daily write quota is temporarily full.
+      } else {
+        throw ddlErr;
+      }
+    }
     _schemaReady = true;
     return env;
   } catch (err) {
@@ -493,7 +566,7 @@ export async function ensureD1Schema(rawEnv) {
         env.DB.prepare("ALTER TABLE keyword_tasks ADD COLUMN asa_fetched_at TEXT"),
         env.DB.prepare("ALTER TABLE keyword_hints ADD COLUMN asa_popularity INTEGER"),
         env.DB.prepare("CREATE TABLE IF NOT EXISTS asa_search_terms (country TEXT NOT NULL, genre TEXT NOT NULL, search_term TEXT NOT NULL, popularity_1_100 INTEGER NOT NULL, popularity_in_genre INTEGER, rank_in_genre INTEGER, popularity_1_5 INTEGER, period_start TEXT, raw_json TEXT, captured_at TEXT NOT NULL, PRIMARY KEY (country, genre, search_term))"),
-        ...COVERING_INDEX_STMTS.map((s) => env.DB.prepare(s)),
+        ...SYSTEM_V4_TABLE_AND_INDEX_STMTS.map((s) => env.DB.prepare(s)),
       ]);
       _schemaReady = true;
       return env;
@@ -510,7 +583,7 @@ export async function ensureD1Schema(rawEnv) {
       env.DB.prepare("CREATE TABLE IF NOT EXISTS app_reviews (app_id TEXT NOT NULL, country TEXT NOT NULL, review_id TEXT NOT NULL, author_name TEXT, author_uri TEXT, rating INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, version TEXT, vote_sum INTEGER DEFAULT 0, vote_count INTEGER DEFAULT 0, review_updated TEXT NOT NULL, days_ago INTEGER, r2_raw_key TEXT, captured_at TEXT NOT NULL, PRIMARY KEY (app_id, country, review_id))"),
       env.DB.prepare("CREATE TABLE IF NOT EXISTS pain_reviews (app_id TEXT NOT NULL, country TEXT NOT NULL, rating INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, version TEXT, review_updated TEXT NOT NULL, days_ago INTEGER, captured_at TEXT NOT NULL, PRIMARY KEY (app_id, country, review_updated, title))"),
       env.DB.prepare("CREATE TABLE IF NOT EXISTS app_relations (source_app_id TEXT NOT NULL, country TEXT NOT NULL, relation_type TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0, target_app_id TEXT NOT NULL, target_name TEXT, target_subtitle TEXT, target_icon_url TEXT, target_store_url TEXT, raw_json TEXT, captured_at TEXT NOT NULL, PRIMARY KEY (source_app_id, country, relation_type, target_app_id))"),
-      ...COVERING_INDEX_STMTS.map((s) => env.DB.prepare(s)),
+      ...SYSTEM_V4_TABLE_AND_INDEX_STMTS.map((s) => env.DB.prepare(s)),
     ]);
     _schemaReady = true;
     return env;
@@ -1292,11 +1365,11 @@ export async function handleRawObject(rawEnv, kindGroup, entityId, subKind, coun
 }
 
 export async function handleSyncBatch(request, rawEnv) {
-  const env = await ensureD1Schema(rawEnv);
-  if (!checkWriteAuth(request, env)) {
+  if (!checkWriteAuth(request, rawEnv)) {
     return jsonResponse({ error: "Unauthorized: missing or invalid RADAR_ADMIN_TOKEN" }, 401);
   }
-  invalidateRadarCache();
+  const env = await ensureD1Schema(rawEnv);
+  invalidateRadarCache(env);
   const body = await request.json();
   const statements = [];
   let r2Written = 0;
@@ -1323,6 +1396,8 @@ export async function handleSyncBatch(request, rawEnv) {
       "apps",
       "keyword_app_rankings",
       "app_snapshots",
+      "app_price_snapshots",
+      "radar_anomalies",
       "app_reviews",
       "pain_reviews",
       "app_relations",
@@ -1685,8 +1760,8 @@ export async function captureSnapshotsAtEdge(rawEnv, country = "US", maxApps = 8
 }
 
 export async function getMoversAndShakersData(rawEnv, opts = {}) {
-  const env = await ensureD1Schema(rawEnv);
-  const cc = String(opts.country || env.DEFAULT_COUNTRY || "US").toUpperCase();
+  const preEnv = resolveRadarEnv(rawEnv);
+  const cc = String(opts.country || preEnv.DEFAULT_COUNTRY || "US").toUpperCase();
   const windowDays = [7, 14, 30].includes(Number(opts.days)) ? Number(opts.days) : 30;
   const alertFilter = String(opts.alert_type || "ALL");
   const category = String(opts.category || "ALL");
@@ -1696,6 +1771,15 @@ export async function getMoversAndShakersData(rawEnv, opts = {}) {
   const movCacheKey = `movers:${cc}:${windowDays}:${alertFilter}:${category}:${qLike}:${limit}`;
   const cachedMov = getIsolateCache(movCacheKey);
   if (cachedMov) return cachedMov;
+
+  if (alertFilter === "ALL" && category === "ALL" && !qLike && windowDays === 30) {
+    const r2Mov = await readR2Snapshot(preEnv, `movers_30_${cc}`);
+    if (r2Mov && Array.isArray(r2Mov.items)) {
+      const sliced = limit < r2Mov.items.length ? { ...r2Mov, items: r2Mov.items.slice(0, limit) } : r2Mov;
+      return setIsolateCache(movCacheKey, sliced, 180_000);
+    }
+  }
+  const env = await ensureD1Schema(preEnv);
 
   const cutoffMs = Date.now() - windowDays * 86400 * 1000;
   const cutoffDate = new Date(cutoffMs).toISOString().slice(0, 10);
@@ -3441,9 +3525,156 @@ export async function getAcquisitionTargetsData(rawEnv, opts = {}) {
   );
 }
 
+export async function getAnomaliesData(rawEnv, opts = {}) {
+  const preEnv = resolveRadarEnv(rawEnv);
+  const cc = String(opts.country || preEnv.DEFAULT_COUNTRY || "US").toUpperCase();
+  const typeFilter = String(opts.anomaly_type || opts.type || "ALL").toUpperCase();
+  const sevFilter = String(opts.severity || "ALL").toUpperCase();
+  const windowDays = Math.max(1, Math.min(90, Number(opts.days || 30)));
+  const limit = Math.max(5, Math.min(150, Number(opts.limit || 60)));
+
+  const cacheKey = `anomalies:${cc}:${typeFilter}:${sevFilter}:${windowDays}:${limit}`;
+  const cached = getIsolateCache(cacheKey);
+  if (cached) return cached;
+
+  const r2Anom = await readR2Snapshot(preEnv, `anomalies_${cc}`);
+  if (r2Anom && Array.isArray(r2Anom.items)) {
+    const cutoffDateR2 = new Date(Date.now() - windowDays * 86400 * 1000).toISOString().slice(0, 10);
+    const filtered = r2Anom.items.filter((it) => {
+      if (it.detected_date && it.detected_date < cutoffDateR2) return false;
+      if (typeFilter !== "ALL" && String(it.anomaly_type || "").toUpperCase() !== typeFilter) return false;
+      if (sevFilter !== "ALL" && String(it.severity || "").toUpperCase() !== sevFilter) return false;
+      return true;
+    }).slice(0, limit);
+    const byType = { DARK_HORSE_BREAKOUT: 0, PRICE_CHANGE: 0, REVIEW_CRASH_SPIKE: 0 };
+    const bySeverity = { CRITICAL: 0, HIGH: 0, MEDIUM: 0 };
+    for (const it of filtered) {
+      if (it.anomaly_type in byType) byType[it.anomaly_type] += 1;
+      if (it.severity in bySeverity) bySeverity[it.severity] += 1;
+    }
+    return setIsolateCache(
+      cacheKey,
+      {
+        ...r2Anom,
+        window_days: windowDays,
+        cutoff_date: cutoffDateR2,
+        summary: { total_returned: filtered.length, by_type: byType, by_severity: bySeverity },
+        items: filtered,
+      },
+      120_000
+    );
+  }
+
+  const env = await ensureD1Schema(preEnv);
+
+  const cutoffDate = new Date(Date.now() - windowDays * 86400 * 1000)
+    .toISOString()
+    .slice(0, 10);
+
+  const where = ["r.country = ?", "r.detected_date >= ?"];
+  const binds = [cc, cutoffDate];
+  if (typeFilter !== "ALL") {
+    where.push("UPPER(r.anomaly_type) = ?");
+    binds.push(typeFilter);
+  }
+  if (sevFilter !== "ALL") {
+    where.push("UPPER(r.severity) = ?");
+    binds.push(sevFilter);
+  }
+
+  const [rowsRes, snapDatesRow] = await Promise.all([
+    env.DB.prepare(
+      `SELECT r.*, COALESCE(a.icon_url_100, a.icon_url_60) AS icon_url_100,
+              a.store_url, a.rating, a.rating_count, a.version, a.days_since_update
+       FROM radar_anomalies r
+       LEFT JOIN apps a ON a.app_id = r.app_id AND a.country = r.country
+       WHERE ${where.join(" AND ")}
+       ORDER BY r.detected_date DESC,
+                CASE r.severity WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 ELSE 2 END ASC,
+                ABS(COALESCE(r.delta_value, 0)) DESC
+       LIMIT ?`
+    )
+      .bind(...binds, limit)
+      .all()
+      .catch((e) => {
+        if (String(e?.message || e || "").includes("no such table")) return { results: [] };
+        throw e;
+      }),
+    env.DB.prepare(
+      `SELECT COUNT(DISTINCT snapshot_date) AS distinct_dates,
+              MIN(snapshot_date) AS min_date,
+              MAX(snapshot_date) AS max_date
+       FROM app_snapshots
+       WHERE country = ?`
+    )
+      .bind(cc)
+      .first(),
+  ]);
+
+  const byType = {
+    DARK_HORSE_BREAKOUT: 0,
+    PRICE_CHANGE: 0,
+    REVIEW_CRASH_SPIKE: 0,
+  };
+  const bySeverity = { CRITICAL: 0, HIGH: 0, MEDIUM: 0 };
+
+  const items = (rowsRes.results || []).map((row) => {
+    const t = String(row.anomaly_type || "");
+    const s = String(row.severity || "HIGH");
+    if (t in byType) byType[t] += 1;
+    else byType[t] = (byType[t] || 0) + 1;
+    if (s in bySeverity) bySeverity[s] += 1;
+    return {
+      anomaly_id: row.anomaly_id,
+      country: row.country,
+      detected_date: row.detected_date,
+      anomaly_type: t,
+      severity: s,
+      app_id: String(row.app_id),
+      app_name: row.app_name,
+      icon_url_100: row.icon_url_100 || null,
+      store_url: row.store_url || `https://apps.apple.com/${cc.toLowerCase()}/app/id${row.app_id}`,
+      primary_keyword: row.primary_keyword || null,
+      asa_popularity: row.asa_popularity ?? null,
+      headline: row.headline,
+      detail: parseJsonCol(row.detail_json, {}),
+      metric_before: row.metric_before,
+      metric_after: row.metric_after,
+      delta_value: row.delta_value,
+      rating: row.rating,
+      rating_count: row.rating_count,
+      version: row.version,
+      days_since_update: row.days_since_update,
+      detected_at: row.detected_at,
+    };
+  });
+
+  return setIsolateCache(
+    cacheKey,
+    {
+      country: cc,
+      window_days: windowDays,
+      cutoff_date: cutoffDate,
+      snapshot_series: {
+        distinct_dates: Number(snapDatesRow?.distinct_dates || 0),
+        earliest_date: snapDatesRow?.min_date || null,
+        latest_date: snapDatesRow?.max_date || null,
+      },
+      summary: {
+        total_returned: items.length,
+        by_type: byType,
+        by_severity: bySeverity,
+      },
+      items,
+    },
+    120_000
+  );
+}
+
 export async function getWorkerHealthData(rawEnv, country = "US") {
   const env = resolveRadarEnv(rawEnv);
   const cc = country.toUpperCase();
+  const tokenConfigured = hasValidAdminToken(env);
   let r2SnapWarm = false;
   if (env.RAW_BUCKET && typeof env.RAW_BUCKET.head === "function") {
     try {
@@ -3457,6 +3688,10 @@ export async function getWorkerHealthData(rawEnv, country = "US") {
     return {
       ok: false,
       error_code: "MISSING_D1_BINDING",
+      security: {
+        write_auth_mode: "fail_closed_bearer",
+        admin_token_configured: tokenConfigured,
+      },
       bindings: {
         d1_bound: false,
         d1_binding_name: null,
@@ -3473,12 +3708,29 @@ export async function getWorkerHealthData(rawEnv, country = "US") {
       `SELECT
          (SELECT COUNT(*) FROM keyword_tasks WHERE country = ? AND stage = 'DONE') AS done_tracks,
          (SELECT COUNT(*) FROM keyword_tasks WHERE country = ? AND asa_popularity IS NOT NULL) AS official_asa_tracks,
-         (SELECT COUNT(*) FROM apps WHERE country = ? AND iap_tiers_json IS NOT NULL AND iap_tiers_json != '[]') AS l5_iap_apps`
+         (SELECT COUNT(*) FROM apps WHERE country = ? AND iap_tiers_json IS NOT NULL AND iap_tiers_json != '[]') AS l5_iap_apps,
+         (SELECT COUNT(DISTINCT snapshot_date) FROM app_snapshots WHERE country = ?) AS snapshot_dates`
     )
-      .bind(cc, cc, cc)
+      .bind(cc, cc, cc, cc)
       .first();
+    let activeAnomalies = 0;
+    try {
+      const aRow = await env.DB.prepare(
+        "SELECT COUNT(*) AS cnt FROM radar_anomalies WHERE country = ?"
+      )
+        .bind(cc)
+        .first();
+      activeAnomalies = Number(aRow?.cnt || 0);
+    } catch {
+      const r2Anom = await readR2Snapshot(env, `anomalies_${cc}`);
+      activeAnomalies = Number(r2Anom?.items?.length || 0);
+    }
     return {
       ok: true,
+      security: {
+        write_auth_mode: "fail_closed_bearer",
+        admin_token_configured: tokenConfigured,
+      },
       bindings: {
         d1_bound: true,
         d1_binding_name: env.__d1_binding_name,
@@ -3490,6 +3742,8 @@ export async function getWorkerHealthData(rawEnv, country = "US") {
         done_tracks: Number(probe?.done_tracks || 0),
         official_asa_tracks: Number(probe?.official_asa_tracks || 0),
         l5_iap_apps: Number(probe?.l5_iap_apps || 0),
+        snapshot_dates: Number(probe?.snapshot_dates || 0),
+        active_anomalies: activeAnomalies,
       },
     };
   } catch (err) {
@@ -3498,6 +3752,10 @@ export async function getWorkerHealthData(rawEnv, country = "US") {
       ok: false,
       error_code: diag.error_code,
       error: diag.error,
+      security: {
+        write_auth_mode: "fail_closed_bearer",
+        admin_token_configured: tokenConfigured,
+      },
       bindings: {
         d1_bound: true,
         d1_binding_name: env.__d1_binding_name,

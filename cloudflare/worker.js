@@ -3,10 +3,18 @@
  * (kept for direct standalone Worker testing & backwards compatibility).
  */
 import {
+  MCP_PROTOCOL_VERSION,
+  MCP_RESOURCES,
+  MCP_SERVER_INFO,
+  MCP_TOOLS,
+  handleMcpJsonRpc,
+} from "../src/lib/mcp-server.js";
+import {
   captureSnapshotsAtEdge,
   checkWriteAuth,
   enrichKeywordAtEdge,
   getAcquisitionTargetsData,
+  getAnomaliesData,
   getAppTrajectoryDetail,
   getDeveloperEmpiresData,
   getMoversAndShakersData,
@@ -14,6 +22,7 @@ import {
   getOpportunityDetailData,
   getStatsData,
   getTrackCompetitorArenaData,
+  getWorkerHealthData,
   handleRawObject,
   handleSyncBatch,
   jsonResponse,
@@ -30,6 +39,27 @@ export default {
     const country = (url.searchParams.get("country") || env.DEFAULT_COUNTRY || "US").toUpperCase();
 
     try {
+      if (path === "/api/mcp" && request.method === "GET") {
+        return jsonResponse({
+          ok: true,
+          transport: "streamable-http-jsonrpc",
+          protocolVersion: MCP_PROTOCOL_VERSION,
+          serverInfo: MCP_SERVER_INFO,
+          endpoint: `${url.origin}/api/mcp`,
+          tools: MCP_TOOLS.map((t) => ({ name: t.name, description: t.description })),
+          resources: MCP_RESOURCES,
+        });
+      }
+      if (path === "/api/mcp" && request.method === "POST") {
+        const body = await request.json();
+        const res = await handleMcpJsonRpc(body, env);
+        if (res === null) return new Response(null, { status: 202 });
+        return jsonResponse(res, 200);
+      }
+      if (path === "/api/health" && request.method === "GET") {
+        const h = await getWorkerHealthData(env, country);
+        return jsonResponse(h, h.ok ? 200 : 503);
+      }
       if (path === "/api/stats" && request.method === "GET") {
         return jsonResponse(await getStatsData(env, country));
       }
@@ -68,6 +98,18 @@ export default {
             category: sp.get("category") || "ALL",
             q: sp.get("q") || "",
             limit: Number(sp.get("limit") || 80),
+          })
+        );
+      }
+      if (path === "/api/anomalies" && request.method === "GET") {
+        const sp = url.searchParams;
+        return jsonResponse(
+          await getAnomaliesData(env, {
+            country,
+            anomaly_type: sp.get("type") || sp.get("anomaly_type") || "ALL",
+            severity: sp.get("severity") || "ALL",
+            days: Number(sp.get("days") || 30),
+            limit: Number(sp.get("limit") || 60),
           })
         );
       }

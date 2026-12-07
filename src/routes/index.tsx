@@ -4,11 +4,13 @@ import { createServerFn } from "@tanstack/react-start";
 import {
   Activity,
   ArrowUpRight,
+  BookOpen,
   Briefcase,
   Building2,
   Camera,
   Command,
   Copy,
+  Cpu,
   Crosshair,
   Download,
   ExternalLink,
@@ -38,6 +40,15 @@ import {
   DataProvenanceDisclosureBar,
   ProvenanceBadge,
 } from "@/components/data-provenance-badge";
+import {
+  MetricAuditTooltip,
+  buildAcquisitionAudit,
+  buildAsaAudit,
+  buildMrrAudit,
+  buildReplicabilityAudit,
+  buildSignalAudit,
+  buildWinScoreAudit,
+} from "@/components/metric-audit-tooltip";
 import { ExecutionBlueprintPanel } from "@/components/execution-blueprint-panel";
 import {
   CompetitorGrowthStrip,
@@ -1120,6 +1131,25 @@ function RadarHomePage() {
             <Button
               variant="outline"
               size="sm"
+              onClick={() => navigate({ to: "/how-it-works" })}
+              title="查看数据来源链路、确信度标准、评分公式、盲区清单与现场验真器"
+            >
+              <BookOpen className="size-3.5 text-emerald-500" />
+              <span className="hidden lg:inline">How It Works</span>
+            </Button>
+
+            <a
+              href="/how-it-works#mcp"
+              className="inline-flex h-8 items-center gap-1 rounded-md border border-violet-500/30 bg-violet-500/10 px-2.5 text-xs font-medium text-violet-700 dark:text-violet-300 hover:bg-violet-500/20 transition-colors"
+              title="接入 ShipFast MCP Server（远端 HTTP / 本地 Stdio）"
+            >
+              <Cpu className="size-3.5 shrink-0" />
+              <span className="hidden xl:inline">MCP</span>
+            </a>
+
+            <Button
+              variant="outline"
+              size="sm"
               onClick={() => setAsaModalOpen(true)}
               title="接入 Apple Ads API 证书同步官方精确搜索热度 (SP 1-100)"
             >
@@ -1895,36 +1925,52 @@ function RadarHomePage() {
                                   </div>
                                 </td>
                                 <td className="px-2 py-3 text-right font-mono tabular-nums">
-                                  <div className="font-semibold text-foreground">
-                                    {formatCompactUsd(econ.est_net_arr_usd || 0)}
-                                  </div>
-                                  <div className="text-[10px] text-muted-foreground">
-                                    {item.has_iap_badge ? "内购订阅制" : item.download_price > 0 ? `$${item.download_price} 买断` : "广告/混合"}
-                                  </div>
-                                </td>
-                                <td className="px-2 py-3 text-right font-mono tabular-nums">
-                                  <div className="font-semibold text-amber-500">
-                                    {formatCompactUsd(econ.distressed_buyout_low_usd || 0)} – {formatCompactUsd(econ.distressed_buyout_high_usd || 0)}
-                                  </div>
-                                  <div className="text-[10px] text-muted-foreground">折价现金交割</div>
-                                </td>
-                                <td className="px-2 py-3 text-right font-mono tabular-nums">
-                                  <div className="font-semibold text-emerald-500">
-                                    {formatCompactUsd(econ.turnaround_exit_valuation_usd || 0)}
-                                  </div>
-                                  <div className="text-[10px] text-emerald-600 dark:text-emerald-400">
-                                    {econ.value_creation_multiple || 2.1}x 翻新套利倍数
-                                  </div>
-                                </td>
-                                <td className="px-2 py-3 text-right font-mono tabular-nums">
-                                  <div className="font-semibold text-blue-500">
-                                    ${Number(econ.asa_conquest_max_cpt_usd || 0).toFixed(2)}
-                                  </div>
-                                  {item.top_keyword ? (
-                                    <div className="text-[10px] text-muted-foreground truncate max-w-[120px] ml-auto">
-                                      #{item.top_keyword}
+                                  <MetricAuditTooltip audit={buildAcquisitionAudit(item)}>
+                                    <div className="text-right">
+                                      <div className="font-semibold text-foreground">
+                                        {formatCompactUsd(econ.est_net_arr_usd || 0)}
+                                      </div>
+                                      <div className="text-[10px] text-muted-foreground">
+                                        {item.has_iap_badge ? "内购订阅制" : item.download_price > 0 ? `$${item.download_price} 买断` : "广告/混合"}
+                                      </div>
                                     </div>
-                                  ) : null}
+                                  </MetricAuditTooltip>
+                                </td>
+                                <td className="px-2 py-3 text-right font-mono tabular-nums">
+                                  <MetricAuditTooltip audit={buildAcquisitionAudit(item)}>
+                                    <div className="text-right">
+                                      <div className="font-semibold text-amber-500">
+                                        {formatCompactUsd(econ.distressed_buyout_low_usd || 0)} – {formatCompactUsd(econ.distressed_buyout_high_usd || 0)}
+                                      </div>
+                                      <div className="text-[10px] text-muted-foreground">折价现金交割</div>
+                                    </div>
+                                  </MetricAuditTooltip>
+                                </td>
+                                <td className="px-2 py-3 text-right font-mono tabular-nums">
+                                  <MetricAuditTooltip audit={buildAcquisitionAudit(item)}>
+                                    <div className="text-right">
+                                      <div className="font-semibold text-emerald-500">
+                                        {formatCompactUsd(econ.turnaround_exit_valuation_usd || 0)}
+                                      </div>
+                                      <div className="text-[10px] text-emerald-600 dark:text-emerald-400">
+                                        {econ.value_creation_multiple || 2.1}x 翻新套利倍数
+                                      </div>
+                                    </div>
+                                  </MetricAuditTooltip>
+                                </td>
+                                <td className="px-2 py-3 text-right font-mono tabular-nums">
+                                  <MetricAuditTooltip audit={buildAcquisitionAudit(item)}>
+                                    <div className="text-right">
+                                      <div className="font-semibold text-blue-500">
+                                        ${Number(econ.asa_conquest_max_cpt_usd || 0).toFixed(2)}
+                                      </div>
+                                      {item.top_keyword ? (
+                                        <div className="text-[10px] text-muted-foreground truncate max-w-[120px] ml-auto">
+                                          #{item.top_keyword}
+                                        </div>
+                                      ) : null}
+                                    </div>
+                                  </MetricAuditTooltip>
                                 </td>
                                 <td
                                   className="py-3 pl-2 pr-4 text-right"
@@ -2388,13 +2434,14 @@ function RadarHomePage() {
                                     </span>
                                     {item.asa_popularity !== null &&
                                     item.asa_popularity !== undefined ? (
-                                      <Badge
-                                        variant="emerald"
-                                        title="🍏 100% 采自 Apple Ads 官方接口精确搜索热度 (Search Popularity 1-100)"
-                                        className="px-1.5 py-0 font-mono text-[9.5px] shrink-0"
-                                      >
-                                        🍏SP {item.asa_popularity}
-                                      </Badge>
+                                      <MetricAuditTooltip audit={buildAsaAudit(item)}>
+                                        <Badge
+                                          variant="emerald"
+                                          className="px-1.5 py-0 font-mono text-[9.5px] shrink-0"
+                                        >
+                                          🍏SP {item.asa_popularity}
+                                        </Badge>
+                                      </MetricAuditTooltip>
                                     ) : null}
                                   </div>
                                   <div className="truncate text-[10.5px] text-muted-foreground">
@@ -2406,29 +2453,31 @@ function RadarHomePage() {
                                 </td>
 
                                 <td className="py-2.5 px-2.5">
-                                  <div className="flex items-center gap-2">
-                                    <span
-                                      className={cn(
-                                        "inline-flex w-10 justify-center rounded border px-1 py-0.5 font-mono text-[11px] font-bold tabular-nums",
-                                        scoreColorClass(score, isPending)
-                                      )}
-                                    >
-                                      {isPending ? "--" : score.toFixed(1)}
-                                    </span>
-                                    <div className="w-12 hidden sm:block">
-                                      <Progress
-                                        value={score}
-                                        max={100}
-                                        indicatorClassName={
-                                          score >= 70
-                                            ? "bg-emerald-500"
-                                            : score >= 55
-                                              ? "bg-blue-500"
-                                              : "bg-muted-foreground"
-                                        }
-                                      />
+                                  <MetricAuditTooltip audit={buildWinScoreAudit(item)}>
+                                    <div className="flex items-center gap-2">
+                                      <span
+                                        className={cn(
+                                          "inline-flex w-10 justify-center rounded border px-1 py-0.5 font-mono text-[11px] font-bold tabular-nums",
+                                          scoreColorClass(score, isPending)
+                                        )}
+                                      >
+                                        {isPending ? "--" : score.toFixed(1)}
+                                      </span>
+                                      <div className="w-12 hidden sm:block">
+                                        <Progress
+                                          value={score}
+                                          max={100}
+                                          indicatorClassName={
+                                            score >= 70
+                                              ? "bg-emerald-500"
+                                              : score >= 55
+                                                ? "bg-blue-500"
+                                                : "bg-muted-foreground"
+                                          }
+                                        />
+                                      </div>
                                     </div>
-                                  </div>
+                                  </MetricAuditTooltip>
                                 </td>
 
                                 <td className="py-2.5 px-2.5">
@@ -2440,13 +2489,14 @@ function RadarHomePage() {
                                       />
                                     ) : null}
                                     {!isPending && item.replicability?.dominant_engine ? (
-                                      <Badge
-                                        variant="outline"
-                                        className="px-1.5 py-0 text-[10px]"
-                                        title={`[AI推演] ${item.replicability.how_they_grew_summary}`}
-                                      >
-                                        {item.replicability.dominant_engine.shortLabel} ~{item.replicability.dominant_engine.pct}%
-                                      </Badge>
+                                      <MetricAuditTooltip audit={buildReplicabilityAudit(item)}>
+                                        <Badge
+                                          variant="outline"
+                                          className="px-1.5 py-0 text-[10px]"
+                                        >
+                                          {item.replicability.dominant_engine.shortLabel} ~{item.replicability.dominant_engine.pct}%
+                                        </Badge>
+                                      </MetricAuditTooltip>
                                     ) : null}
                                     {sigs.slice(0, 2).map((k) => {
                                       const meta = SIGNAL_META[k] || {
@@ -2454,64 +2504,103 @@ function RadarHomePage() {
                                         variant: "secondary" as const,
                                       };
                                       return (
-                                        <Badge
-                                          key={k}
-                                          variant={meta.variant}
-                                          className="px-1.5 py-0 text-[10px]"
-                                        >
-                                          {meta.text}
-                                        </Badge>
+                                        <MetricAuditTooltip key={k} audit={buildSignalAudit(k, item)}>
+                                          <Badge
+                                            variant={meta.variant}
+                                            className="px-1.5 py-0 text-[10px]"
+                                          >
+                                            {meta.text}
+                                          </Badge>
+                                        </MetricAuditTooltip>
                                       );
                                     })}
                                   </div>
                                 </td>
 
                                 <td className="py-2.5 px-2.5 text-right font-mono tabular-nums">
-                                  {mrrEst && mrrEst.mrr_mid > 0 ? (
-                                    <div>
-                                      <div className="font-semibold text-emerald-700 dark:text-emerald-400">
-                                        {formatCompactUsd(mrrEst.mrr_low)}–
-                                        {formatCompactUsd(mrrEst.mrr_high)}
+                                  <MetricAuditTooltip audit={buildMrrAudit(item)}>
+                                    {mrrEst && mrrEst.mrr_mid > 0 ? (
+                                      <div className="text-right">
+                                        <div className="font-semibold text-emerald-700 dark:text-emerald-400">
+                                          {formatCompactUsd(mrrEst.mrr_low)}–
+                                          {formatCompactUsd(mrrEst.mrr_high)}
+                                        </div>
+                                        <div className="text-[10px] text-muted-foreground">
+                                          {formatCompactCount(
+                                            mrrEst.monthly_downloads_mid
+                                          )}{" "}
+                                          下载/月
+                                        </div>
                                       </div>
-                                      <div className="text-[10px] text-muted-foreground">
-                                        {formatCompactCount(
-                                          mrrEst.monthly_downloads_mid
-                                        )}{" "}
-                                        下载/月
-                                      </div>
-                                    </div>
-                                  ) : (
-                                    <span className="text-[11px] text-muted-foreground">
-                                      {mrrEst?.monthly_downloads_mid > 0
-                                        ? `${formatCompactCount(mrrEst.monthly_downloads_mid)} 下载/月`
-                                        : "-"}
-                                    </span>
-                                  )}
+                                    ) : (
+                                      <span className="text-[11px] text-muted-foreground">
+                                        {mrrEst?.monthly_downloads_mid > 0
+                                          ? `${formatCompactCount(mrrEst.monthly_downloads_mid)} 下载/月`
+                                          : "-"}
+                                      </span>
+                                    )}
+                                  </MetricAuditTooltip>
                                 </td>
 
                                 <td className="py-2.5 px-2.5 text-right font-mono text-[11.5px] tabular-nums">
-                                  {formatCompactCount(
-                                    item.median_rating_count || 0
-                                  )}
+                                  <MetricAuditTooltip
+                                    audit={{
+                                      title: `Top-20 中位评分数：${formatCompactCount(item.median_rating_count || 0)}`,
+                                      tier: "official",
+                                      confidence: "high",
+                                      confidenceReason:
+                                        "直接取自 Apple L2 搜索 Top-20 竞品在 L3 iTunes Lookup 返回的 userRatingCount 中位数。",
+                                      source: "Apple iTunes Search + Lookup (US)",
+                                      formula: "median(Top-20 rating_count)",
+                                      caveat: "反映历史累积规模，不等于近 30 天新增活跃度。",
+                                      verifyLinks: [
+                                        {
+                                          label: "核对 Apple Search JSON",
+                                          href: `https://itunes.apple.com/search?term=${encodeURIComponent(item.keyword)}&country=us&entity=software&limit=20`,
+                                        },
+                                      ],
+                                      howItWorksHash: "pipeline-L3",
+                                    }}
+                                  >
+                                    <span>
+                                      {formatCompactCount(
+                                        item.median_rating_count || 0
+                                      )}
+                                    </span>
+                                  </MetricAuditTooltip>
                                 </td>
 
                                 <td className="py-2.5 px-2.5 text-center font-mono text-[11px] tabular-nums">
-                                  <span
-                                    className={cn(
-                                      "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium",
-                                      clones < 3
-                                        ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                                        : clones <= 4
-                                          ? "bg-amber-500/10 text-amber-700 dark:text-amber-300"
-                                          : "bg-rose-500/10 text-rose-700 dark:text-rose-300"
-                                    )}
+                                  <MetricAuditTooltip
+                                    audit={{
+                                      title: `近 90 天跟风克隆新包：${clones} 款`,
+                                      tier: "official",
+                                      confidence: "high",
+                                      confidenceReason:
+                                        "按 Apple L3 官方上架日期（releaseDate）统计搜索结果中近 90 天上架的低评新包数量。",
+                                      source: "Apple L2 Search + L3 releaseDate",
+                                      formula: "<3 安全区 · 3–4 温和区(-6分) · ≥5 踩踏红海(-14分)",
+                                      caveat: "若大厂近期密集推出新包也会计入新包数。",
+                                      howItWorksHash: "win-score",
+                                    }}
                                   >
-                                    {clones < 3
-                                      ? `安全 (${clones})`
-                                      : clones <= 4
-                                        ? `温和 (${clones})`
-                                        : `拥挤 (${clones})`}
-                                  </span>
+                                    <span
+                                      className={cn(
+                                        "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium",
+                                        clones < 3
+                                          ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                                          : clones <= 4
+                                            ? "bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                                            : "bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                                      )}
+                                    >
+                                      {clones < 3
+                                        ? `安全 (${clones})`
+                                        : clones <= 4
+                                          ? `温和 (${clones})`
+                                          : `拥挤 (${clones})`}
+                                    </span>
+                                  </MetricAuditTooltip>
                                 </td>
 
                                 <td className="py-2.5 px-2.5 font-mono text-[11px] text-muted-foreground">
@@ -2686,19 +2775,21 @@ function RadarHomePage() {
                                   </div>
                                 </div>
 
-                                <div
-                                  className={cn(
-                                    "flex shrink-0 flex-col items-center justify-center rounded-lg border px-2.5 py-1 min-w-[54px]",
-                                    scoreColorClass(score, isPending)
-                                  )}
-                                >
-                                  <span className="font-mono text-base font-bold leading-none tabular-nums">
-                                    {isPending ? "--" : score.toFixed(1)}
-                                  </span>
-                                  <span className="mt-0.5 text-[10px] opacity-80">
-                                    {isPending ? "待扫" : "胜率分"}
-                                  </span>
-                                </div>
+                                <MetricAuditTooltip audit={buildWinScoreAudit(item)}>
+                                  <div
+                                    className={cn(
+                                      "flex shrink-0 flex-col items-center justify-center rounded-lg border px-2.5 py-1 min-w-[54px]",
+                                      scoreColorClass(score, isPending)
+                                    )}
+                                  >
+                                    <span className="font-mono text-base font-bold leading-none tabular-nums">
+                                      {isPending ? "--" : score.toFixed(1)}
+                                    </span>
+                                    <span className="mt-0.5 text-[10px] opacity-80">
+                                      {isPending ? "待扫" : "胜率分"}
+                                    </span>
+                                  </div>
+                                </MetricAuditTooltip>
                               </div>
 
                               {(!isPending ||
@@ -2714,9 +2805,11 @@ function RadarHomePage() {
                                     />
                                   ) : null}
                                   {!isPending && item.replicability?.dominant_engine ? (
-                                    <Badge variant="outline">
-                                      🧠 {item.replicability.dominant_engine.label} ~{item.replicability.dominant_engine.pct}%
-                                    </Badge>
+                                    <MetricAuditTooltip audit={buildReplicabilityAudit(item)}>
+                                      <Badge variant="outline">
+                                        🧠 {item.replicability.dominant_engine.label} ~{item.replicability.dominant_engine.pct}%
+                                      </Badge>
+                                    </MetricAuditTooltip>
                                   ) : null}
                                   {sigs.map((k) => {
                                     const meta = SIGNAL_META[k] || {
@@ -2724,45 +2817,51 @@ function RadarHomePage() {
                                       variant: "secondary" as const,
                                     };
                                     return (
-                                      <Badge key={k} variant={meta.variant}>
-                                        {meta.text}
-                                      </Badge>
+                                      <MetricAuditTooltip key={k} audit={buildSignalAudit(k, item)}>
+                                        <Badge variant={meta.variant}>
+                                          {meta.text}
+                                        </Badge>
+                                      </MetricAuditTooltip>
                                     );
                                   })}
                                   {item.market_estimate &&
                                   item.market_estimate.mrr_mid > 0 ? (
-                                    <Badge
-                                      variant="amber"
-                                      className="font-mono tabular-nums"
-                                    >
-                                      📐 估算MRR:{" "}
-                                      {formatCompactUsd(
-                                        item.market_estimate.mrr_low
-                                      )}
-                                      –
-                                      {formatCompactUsd(
-                                        item.market_estimate.mrr_high
-                                      )}
-                                      /月
-                                    </Badge>
+                                    <MetricAuditTooltip audit={buildMrrAudit(item)}>
+                                      <Badge
+                                        variant="amber"
+                                        className="font-mono tabular-nums"
+                                      >
+                                        📐 估算MRR:{" "}
+                                        {formatCompactUsd(
+                                          item.market_estimate.mrr_low
+                                        )}
+                                        –
+                                        {formatCompactUsd(
+                                          item.market_estimate.mrr_high
+                                        )}
+                                        /月
+                                      </Badge>
+                                    </MetricAuditTooltip>
                                   ) : item.market_estimate &&
                                     item.market_estimate.monthly_downloads_mid >
                                       0 ? (
-                                    <Badge
-                                      variant="secondary"
-                                      className="font-mono tabular-nums"
-                                    >
-                                      📐 估算下载:{" "}
-                                      {formatCompactCount(
-                                        item.market_estimate
-                                          .monthly_downloads_low
-                                      )}
-                                      –
-                                      {formatCompactCount(
-                                        item.market_estimate
-                                          .monthly_downloads_high
-                                      )}
-                                    </Badge>
+                                    <MetricAuditTooltip audit={buildMrrAudit(item)}>
+                                      <Badge
+                                        variant="secondary"
+                                        className="font-mono tabular-nums"
+                                      >
+                                        📐 估算下载:{" "}
+                                        {formatCompactCount(
+                                          item.market_estimate
+                                            .monthly_downloads_low
+                                        )}
+                                        –
+                                        {formatCompactCount(
+                                          item.market_estimate
+                                            .monthly_downloads_high
+                                        )}
+                                      </Badge>
+                                    </MetricAuditTooltip>
                                   ) : null}
                                 </div>
                               ) : null}

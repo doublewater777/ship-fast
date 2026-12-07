@@ -1,6 +1,7 @@
 import React from "react";
 import { AlertTriangle, CheckCircle2, Compass, Flame, ShieldAlert } from "lucide-react";
 import { ProvenanceBadge } from "@/components/data-provenance-badge";
+import { MetricAuditTooltip } from "@/components/metric-audit-tooltip";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -32,17 +33,57 @@ export function ReplicabilityBadge({
           ? "🟡 B级带预算跟"
           : "🔴 D级避坑禁跟";
 
+  const mix = Array.isArray(replicability.channel_mix)
+    ? replicability.channel_mix
+    : [];
+  const traps = Array.isArray(replicability.trap_warnings)
+    ? replicability.trap_warnings
+    : [];
+
   return (
-    <Badge
-      variant={variant}
-      title="AI 基于苹果实测词根覆盖率、厂牌包数、断更天数与评论获客线索综合推演的可跟进性评级"
-      className={cn(
-        "font-medium whitespace-nowrap",
-        compact ? "px-1.5 py-0 text-[10px]" : "text-[11px]"
-      )}
+    <MetricAuditTooltip
+      audit={{
+        title: `可复制性评级 ${g} 级（${replicability.score ?? "—"}/100）`,
+        tier: "ai",
+        confidence: "medium",
+        confidenceReason:
+          "由公开规则引擎根据 Top-5 标题词根命中、上架年限、同厂牌应用数、高周付付费墙与评论社媒提及加权得出。",
+        source: "Apple L2/L3/L4/L5 实测元数据 → src/lib/growth-attribution.js",
+        formula:
+          "50 + ASO×0.42 + 老品×0.36 + 病毒×0.12 + 买量×0.05 − 品牌×0.55 + 痛点/语系/变现加减分 − 硬排雷扣分",
+        inputs: [
+          {
+            label: "五维起量配比",
+            value: mix.map((m: any) => `${m.shortLabel}${m.pct}%`).join(" · ") || "—",
+          },
+          {
+            label: "可截胡 / 已变现竞品",
+            value: `${replicability.snipeable_competitors ?? 0} 款 / ${replicability.monetized_competitors ?? 0} 款`,
+          },
+          {
+            label: "评论社媒 / 广告线索",
+            value: `${replicability.social_mention_count ?? 0} 社媒 · ${replicability.ad_mention_count ?? 0} 广告`,
+          },
+          {
+            label: "硬排雷检验",
+            value: traps.length > 0 ? `触发 ${traps.length} 项警告` : "通过",
+          },
+        ],
+        caveat:
+          "非 Apple 后台渠道流量报表；若竞品重度依赖站外 Web-to-App 投流且不在评论留痕，买量占比可能偏低。",
+        howItWorksHash: "replicability",
+      }}
     >
-      {compact ? shortText : `${replicability.verdict_label} (${replicability.score}分)`}
-    </Badge>
+      <Badge
+        variant={variant}
+        className={cn(
+          "font-medium whitespace-nowrap",
+          compact ? "px-1.5 py-0 text-[10px]" : "text-[11px]"
+        )}
+      >
+        {compact ? shortText : `${replicability.verdict_label} (${replicability.score}分)`}
+      </Badge>
+    </MetricAuditTooltip>
   );
 }
 

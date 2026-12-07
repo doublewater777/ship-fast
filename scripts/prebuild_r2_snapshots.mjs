@@ -13,6 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import {
   getAcquisitionTargetsData,
+  getAnomaliesData,
   getDeveloperEmpiresData,
   getMoversAndShakersData,
   getOpportunitiesData,
@@ -80,7 +81,7 @@ async function main() {
   const { db, env } = openLocalEnv(country);
   try {
     const nowIso = new Date().toISOString();
-    const [stats, masterOpps, movers30, acqAll, empires] = await Promise.all([
+    const [stats, masterOpps, movers30, acqAll, empires, anomalies] = await Promise.all([
       getStatsData(env, country),
       getOpportunitiesData(env, {
         country,
@@ -90,6 +91,7 @@ async function main() {
       getMoversAndShakersData(env, { country, days: 30, limit: 80 }),
       getAcquisitionTargetsData(env, { country, strategy: "all", limit: 60 }),
       getDeveloperEmpiresData(env, { country, min_apps: 2, limit: 60 }),
+      getAnomaliesData(env, { country, days: 30, limit: 150 }),
     ]);
 
     const files = {
@@ -98,6 +100,7 @@ async function main() {
       [`movers_30_${country}.json`]: movers30,
       [`acquisitions_ALL_${country}.json`]: acqAll,
       [`empires_2_${country}.json`]: empires,
+      [`anomalies_${country}.json`]: anomalies,
     };
 
     for (const [fname, data] of Object.entries(files)) {
