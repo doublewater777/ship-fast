@@ -2,11 +2,18 @@ import React, { useCallback, useEffect, useId, useMemo, useState } from "react";
 import {
   ArrowUpRight,
   Calendar,
+  Check,
+  Copy,
   ExternalLink,
   GitCommitHorizontal,
+  Globe2,
+  Image as ImageIcon,
+  Layers,
   Loader2,
+  MessageSquareWarning,
   PackageCheck,
   RefreshCw,
+  Sparkles,
   TrendingUp,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -14,11 +21,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
+import { buildMetaAdLibraryUrl } from "@/components/metric-audit-tooltip";
 import { RatingHistogram } from "@/components/ui/rating-histogram";
 import { SegmentedTabs } from "@/components/ui/tabs";
 import {
   formatCompactCount,
   formatCompactUsd,
+  normalizeIapTierMonthly,
 } from "@/lib/revenue-estimator.js";
 import { cn } from "@/lib/utils";
 
@@ -29,6 +38,8 @@ export interface AppTrajectoryDialogProps {
   authHeaders: () => Record<string, string>;
   onOpenKeywordDossier: (keyword: string) => void;
   onOpenStandaloneReport: (keyword: string) => void;
+  onSelectSiblingApp?: (app: any) => void;
+  onRequireAdminToken?: () => void;
   onAppRefreshed?: () => void;
 }
 
@@ -39,9 +50,11 @@ const WINDOW_TAB_ITEMS = [
 ];
 
 const DETAIL_PANEL_TABS = [
-  { value: "versions", label: "📦 版本迭代与更新说明" },
-  { value: "snapshots", label: "📸 历史快照截面明细" },
-  { value: "keywords", label: "🎯 覆盖赛道与定价分布" },
+  { value: "monetization", label: "💰 内购拆解 & 命中赛道" },
+  { value: "storefront", label: "🖼 真机截图 & 商店档案" },
+  { value: "reviews", label: "🔥 差评痛点 & 用户原声" },
+  { value: "versions", label: "📦 版本迭代日志" },
+  { value: "snapshots", label: "📸 历史快照截面" },
 ];
 
 const VERSION_SOURCE_META: Record<
@@ -52,6 +65,16 @@ const VERSION_SOURCE_META: Record<
   current_release: { label: "当前线上版本", variant: "emerald" },
   review_observed: { label: "评论版本号回溯", variant: "amber" },
   initial_launch: { label: "首发上架", variant: "violet" },
+};
+
+const PERIOD_BADGE_LABELS: Record<string, string> = {
+  P1W: "周订阅",
+  P1M: "月订阅",
+  P3M: "季订阅",
+  P6M: "半年订",
+  P1Y: "年订阅",
+  lifetime: "终身买断",
+  one_time: "一次性买断",
 };
 
 function parseDayMs(dateStr: string): number {
@@ -72,45 +95,46 @@ export function AppTrajectoryDialog({
   authHeaders,
   onOpenKeywordDossier,
   onOpenStandaloneReport,
+  onSelectSiblingApp,
+  onRequireAdminToken,
   onAppRefreshed,
 }: AppTrajectoryDialogProps) {
   const gradientId = useId().replace(/:/g, "");
   const [daysWindow, setDaysWindow] = useState<string>("30");
-  const [detailTab, setDetailTab] = useState<string>("versions");
+  const [detailTab, setDetailTab] = useState<string>("monetization");
   const [loading, setLoading] = useState<boolean>(false);
   const [refreshingEdge, setRefreshingEdge] = useState<boolean>(false);
   const [payload, setPayload] = useState<any | null>(null);
   const [activeDate, setActiveDate] = useState<string | null>(null);
   const [selectedVersion, setSelectedVersion] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<boolean>(false);
 
   const appId = initialApp?.app_id ? String(initialApp.app_id) : "";
 
-  const fetchHistory = useCallback(
-    async (aid: string, win: string) => {
-      if (!aid) return;
-      setLoading(true);
-      try {
-        const res = await fetch(
-          `/api/app-history?app_id=${encodeURIComponent(aid)}&days=${encodeURIComponent(win)}`
-        );
-        if (res.ok) {
-          const data = await res.json();
-          setPayload(data);
-          const snaps = data?.snapshots || [];
-          if (snaps.length > 0) {
-            setActiveDate(snaps[snaps.length - 1].date);
-          }
+  const fetchHistory = useCallback(async (aid: string, win: string) => {
+    if (!aid) return;
+    setLoading(true);
+    try {
+      const res = await fetch(
+        `/api/app-history?app_id=${encodeURIComponent(aid)}&days=${encodeURIComponent(win)}`
+      );
+      if (res.ok) {
+        const data = await res.json();
+        setPayload(data);
+        const snaps = data?.snapshots || [];
+        if (snaps.length > 0) {
+          setActiveDate(snaps[snaps.length - 1].date);
         }
-      } finally {
-        setLoading(false);
       }
-    },
-    []
-  );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (open && appId) {
       setSelectedVersion(null);
+      setPayload(null);
       fetchHistory(appId, daysWindow);
     }
   }, [open, appId, daysWindow, fetchHistory]);
@@ -119,29 +143,42 @@ export function AppTrajectoryDialog({
     if (!appId) return;
     setRefreshingEdge(true);
     try {
+      const isUnindexed = payload?.app?.is_in_d1 === false || initialApp?.is_in_d1 === false;
       const res = await fetch("/api/scan/trigger", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({ mode: "snapshot_app", app_id: appId }),
+        body: JSON.stringify({
+          mode: isUnindexed ? "ingest_app" : "snapshot_app",
+          app_id: appId,
+        }),
       });
-      const out = await res.json();
+      const out = await res.json().catch(() => ({}));
       if (res.status === 401) {
-        const entered = window.prompt(
-          "请输入云端 RADAR_ADMIN_TOKEN 以授权抓取该竞品实时快照与版本树："
-        );
-        if (entered) {
-          window.localStorage.setItem("radar_admin_token", entered.trim());
-          toast.info("已保存令牌，请再次点击同步");
+        if (onRequireAdminToken) {
+          onRequireAdminToken();
+        } else {
+          toast.error("请先点击顶部「云端令牌」配置 RADAR_ADMIN_TOKEN");
         }
         return;
       }
-      toast.success(out.message || "已同步最新评分数快照与历史版本节点");
+      toast.success(
+        out.message || "已实时同步最新评分数快照、L5 内购档位与历史版本树"
+      );
       await fetchHistory(appId, daysWindow);
       onAppRefreshed?.();
     } finally {
       setRefreshingEdge(false);
     }
-  }, [appId, authHeaders, daysWindow, fetchHistory, onAppRefreshed]);
+  }, [
+    appId,
+    authHeaders,
+    daysWindow,
+    fetchHistory,
+    initialApp?.is_in_d1,
+    onAppRefreshed,
+    onRequireAdminToken,
+    payload?.app?.is_in_d1,
+  ]);
 
   const app = payload?.app || initialApp || {};
   const summary = payload?.summary || {};
@@ -149,19 +186,37 @@ export function AppTrajectoryDialog({
   const versionEvents: any[] = payload?.version_events || [];
   const reviewDaily: any[] = payload?.review_daily || [];
   const rankedKeywords: any[] = payload?.ranked_keywords || [];
+  const painQuotes: any[] = payload?.pain_quotes || [];
+  const recentReviews: any[] = payload?.recent_reviews || [];
+  const studioSiblings: any[] = payload?.studio_siblings || [];
+
+  const classifiedIaps = useMemo(() => {
+    const rawTiers: any[] = Array.isArray(app?.iap_tiers) ? app.iap_tiers : [];
+    return rawTiers.map((t) => {
+      const norm = normalizeIapTierMonthly(t);
+      return {
+        ...t,
+        is_subscription: norm ? norm.isSubscription : Boolean(t.is_subscription),
+        period_code: norm ? norm.period : t.period || "one_time",
+        monthly_equiv_usd: norm ? norm.monthlyUsd : null,
+      };
+    });
+  }, [app?.iap_tiers]);
 
   // Dual-Axis SVG Geometry Calculations
   const chartModel = useMemo(() => {
     const svgW = 860;
-    const svgH = 296;
+    const svgH = 268;
     const padL = 62;
     const padR = 58;
-    const padT = 38;
-    const padB = 34;
+    const padT = 36;
+    const padB = 32;
     const plotW = svgW - padL - padR;
     const plotH = svgH - padT - padB;
 
-    const endMs = parseDayMs(payload?.window_end || new Date().toISOString().slice(0, 10));
+    const endMs = parseDayMs(
+      payload?.window_end || new Date().toISOString().slice(0, 10)
+    );
     const winDaysNum = Number(daysWindow || 30);
     const defaultStartMs = endMs - winDaysNum * 86400 * 1000;
 
@@ -179,12 +234,14 @@ export function AppTrajectoryDialog({
       return padL + ((t - minMs) / spanMs) * plotW;
     };
 
-    // Left Y-Axis: Cumulative Rating Count (auto-scaled around [min, max] so slope is crisp)
     const ratingVals = snapshots.map((s) => Number(s.rating_count || 0));
     const rawMinR = ratingVals.length ? Math.min(...ratingVals) : 0;
     const rawMaxR = ratingVals.length ? Math.max(...ratingVals) : 100;
     const rDiff = rawMaxR - rawMinR;
-    const rPad = rDiff > 0 ? Math.max(2, Math.ceil(rDiff * 0.18)) : Math.max(5, Math.ceil(rawMaxR * 0.08) || 10);
+    const rPad =
+      rDiff > 0
+        ? Math.max(2, Math.ceil(rDiff * 0.18))
+        : Math.max(5, Math.ceil(rawMaxR * 0.08) || 10);
     const yMinRating = Math.max(0, rawMinR - rPad);
     const yMaxRating = Math.max(yMinRating + 4, rawMaxR + rPad);
 
@@ -193,7 +250,6 @@ export function AppTrajectoryDialog({
       return padT + plotH - ratio * plotH;
     };
 
-    // Right Y-Axis: Inverted Rank (#1 at top -> #maxRank at bottom)
     const chartRanks = snapshots
       .map((s) => (s.chart_rank ? Number(s.chart_rank) : null))
       .filter((v): v is number => v !== null && v > 0);
@@ -264,7 +320,6 @@ export function AppTrajectoryDialog({
             .join(" ")
         : "";
 
-    // Version Release Markers inside X-Axis Window (chronological)
     const winVersions = versionEvents
       .filter((v) => {
         const ms = parseDayMs(v.date);
@@ -286,11 +341,10 @@ export function AppTrajectoryDialog({
       return {
         ...v,
         x,
-        badgeY: pinRow === 0 ? 8 : 22,
+        badgeY: pinRow === 0 ? 6 : 20,
       };
     });
 
-    // Daily review bars along bottom baseline
     const maxDailyRev = Math.max(
       3,
       ...reviewDaily.map((r) => Number(r.total_reviews || 0))
@@ -303,7 +357,7 @@ export function AppTrajectoryDialog({
       .map((r) => {
         const barH = Math.max(
           4,
-          Math.round((Number(r.total_reviews || 0) / maxDailyRev) * 32)
+          Math.round((Number(r.total_reviews || 0) / maxDailyRev) * 30)
         );
         return {
           ...r,
@@ -313,7 +367,6 @@ export function AppTrajectoryDialog({
         };
       });
 
-    // Axis ticks
     const ratingTicks = [0, 0.33, 0.67, 1].map((t) => {
       const val = Math.round(yMinRating + t * (yMaxRating - yMinRating));
       return { val, y: yOfRating(val) };
@@ -324,7 +377,12 @@ export function AppTrajectoryDialog({
         ? [1, 8, 16, 25]
         : maxRankAxis <= 50
           ? [1, 15, 30, 50]
-          : [1, Math.round(maxRankAxis * 0.33), Math.round(maxRankAxis * 0.66), maxRankAxis];
+          : [
+              1,
+              Math.round(maxRankAxis * 0.33),
+              Math.round(maxRankAxis * 0.66),
+              maxRankAxis,
+            ];
     const rankTicks = rankTickValues.map((rk) => ({
       rank: rk,
       y: yOfRank(rk),
@@ -339,7 +397,6 @@ export function AppTrajectoryDialog({
       };
     });
 
-    // Interactive inspection candidates (every snapshot date + every version release date)
     const inspectDatesSet = new Set<string>();
     for (const s of snapshots) inspectDatesSet.add(s.date);
     for (const v of versionPins) inspectDatesSet.add(v.date);
@@ -373,14 +430,12 @@ export function AppTrajectoryDialog({
     };
   }, [payload?.window_end, daysWindow, snapshots, versionEvents, reviewDaily]);
 
-  // Active Crosshair Inspection Data
   const activeInspection = useMemo(() => {
     const targetDate =
       activeDate ||
       (snapshots.length > 0 ? snapshots[snapshots.length - 1].date : null);
     if (!targetDate) return null;
 
-    // Nearest or exact snapshot <= targetDate
     let snapAtDate = snapshots.find((s) => s.date === targetDate) || null;
     if (!snapAtDate && snapshots.length > 0) {
       const prior = snapshots.filter((s) => s.date <= targetDate);
@@ -403,7 +458,14 @@ export function AppTrajectoryDialog({
       version: verAtDate,
       rev: revAtDate,
     };
-  }, [activeDate, selectedVersion, snapshots, versionEvents, reviewDaily, chartModel.inspectPoints]);
+  }, [
+    activeDate,
+    selectedVersion,
+    snapshots,
+    versionEvents,
+    reviewDaily,
+    chartModel.inspectPoints,
+  ]);
 
   const handleSvgMouseMove = useCallback(
     (e: React.MouseEvent<SVGSVGElement>) => {
@@ -426,22 +488,53 @@ export function AppTrajectoryDialog({
   );
 
   const revEst = app?.revenue_estimate;
+  const isLiveOnly = app?.is_in_d1 === false || app?.is_live_apple_lookup;
+  const screenshots: string[] = Array.isArray(app?.screenshot_urls)
+    ? app.screenshot_urls
+    : [];
+  const missingLocales: string[] = Array.isArray(app?.missing_tier1_locales)
+    ? app.missing_tier1_locales
+    : [];
 
   return (
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      className="w-[min(1040px,95vw)] max-h-[92vh]"
+      className="w-[min(1080px,96vw)] max-h-[93vh]"
       title={
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           {app?.icon_url_100 ? (
             <img
               src={app.icon_url_100}
               alt=""
-              className="size-7 shrink-0 rounded-lg border border-border object-cover"
+              className="size-8 shrink-0 rounded-lg border border-border object-cover"
             />
           ) : null}
-          <span className="truncate font-bold">{app?.name || "竞品时序监控"}</span>
+          <span className="truncate font-bold">{app?.name || "360° 真机应用情报"}</span>
+          {appId ? (
+            <button
+              type="button"
+              title="点击复制 App ID"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(appId);
+                  setCopiedId(true);
+                  toast.success(`已复制 App ID: ${appId}`);
+                  setTimeout(() => setCopiedId(false), 1500);
+                } catch {
+                  // ignore
+                }
+              }}
+              className="inline-flex items-center gap-1 rounded border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground hover:text-foreground cursor-pointer"
+            >
+              id{appId}
+              {copiedId ? (
+                <Check className="size-2.5 text-emerald-500" />
+              ) : (
+                <Copy className="size-2.5" />
+              )}
+            </button>
+          ) : null}
           {app?.version ? (
             <Badge variant="outline" className="font-mono text-[10.5px]">
               v{String(app.version).replace(/^v/i, "")}
@@ -452,32 +545,76 @@ export function AppTrajectoryDialog({
               {app.primary_genre}
             </Badge>
           ) : null}
-          {app?.store_url ? (
-            <a
-              href={app.store_url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-xs font-normal text-blue-600 hover:underline dark:text-blue-400"
-            >
-              App Store ↗
-            </a>
-          ) : null}
+          {isLiveOnly ? (
+            <Badge variant="blue" className="text-[10px]">
+              🌐 Apple 官方实时直连
+            </Badge>
+          ) : (
+            <Badge variant="emerald" className="text-[10px]">
+              🍏 D1 情报仓已收录
+            </Badge>
+          )}
+          <div className="ml-auto flex flex-wrap items-center gap-2 text-xs font-normal">
+            {app?.store_url ? (
+              <a
+                href={app.store_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-0.5 text-blue-600 hover:underline dark:text-blue-400"
+              >
+                App Store
+                <ExternalLink className="size-3" />
+              </a>
+            ) : null}
+            {appId ? (
+              <a
+                href={`https://itunes.apple.com/lookup?id=${encodeURIComponent(appId)}&country=us`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-0.5 text-emerald-600 hover:underline dark:text-emerald-400"
+              >
+                Lookup JSON
+                <ExternalLink className="size-3" />
+              </a>
+            ) : null}
+            {app?.name ? (
+              <a
+                href={buildMetaAdLibraryUrl(app.name, "US")}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-0.5 text-violet-600 hover:underline dark:text-violet-400"
+              >
+                Meta 广告库
+                <ExternalLink className="size-3" />
+              </a>
+            ) : null}
+          </div>
         </div>
       }
       description={
         <span>
           {app?.subtitle ? `${app.subtitle} · ` : ""}
-          开发者：{app?.seller_name || "未知"} · 左轴追踪累计评分数斜率，右轴倒序追踪榜单/搜词名次（#1 置顶），顶部垂直打点标记版本迭代节点
+          开发者：{app?.seller_name || "未知"}
+          {app?.bundle_id ? ` · ${app.bundle_id}` : ""}
+          {app?.file_size_mb ? ` · ${app.file_size_mb}` : ""}
+          {app?.age_days !== null && app?.age_days !== undefined
+            ? ` · 上线 ${app.age_days}天`
+            : ""}
+          {app?.days_since_update !== null && app?.days_since_update !== undefined
+            ? ` · ${app.days_since_update}天前更新`
+            : ""}
         </span>
       }
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <div className="text-[11px] text-muted-foreground">
-            {summary?.has_multi_snapshot
-              ? `已采集 ${summary.snapshot_count} 个跨日时间截面（跨度 ${summary.span_days} 天）`
-              : "当前为首期快照基准截面，点击右侧「实时采集快照 + 版本树」可立即拉取最新点与官方版本历史"}
+            {isLiveOnly
+              ? "当前为 Apple 官方实时拉取结果，点击右侧按钮可一键永久收录进 D1 情报仓并开启每日时序监控"
+              : summary?.has_multi_snapshot
+                ? `已采集 ${summary.snapshot_count} 个跨日时间截面（跨度 ${summary.span_days} 天）`
+                : "当前为首期快照基准截面，点击右侧可立即同步最新快照、L5 内购价目与 25 版发版树"}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {rankedKeywords[0]?.keyword ? (
               <Button
                 variant="outline"
@@ -495,48 +632,28 @@ export function AppTrajectoryDialog({
               loading={refreshingEdge}
               onClick={handleRefreshSingleApp}
             >
-              <RefreshCw className="size-3.5" />
-              实时采集快照 + 版本树
+              {isLiveOnly ? (
+                <>
+                  <Sparkles className="size-3.5" />
+                  一键收录进 D1 + 深抓 L5
+                </>
+              ) : (
+                <>
+                  <RefreshCw className="size-3.5" />
+                  实时同步快照 + L5 内购/版本树
+                </>
+              )}
             </Button>
           </div>
         </div>
       }
     >
-      <div className="space-y-4">
-        {/* Top Toolbar & 4-Card KPI Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-3 text-xs">
-            <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-400">
-              <span className="size-2.5 rounded-full bg-emerald-500" />
-              左轴：累计评分数 (自动缩放斜率)
-            </span>
-            <span className="inline-flex items-center gap-1.5 font-medium text-violet-700 dark:text-violet-400">
-              <span className="size-2.5 rounded-full bg-violet-500" />
-              右轴：分类榜单排名 (#1 置顶)
-            </span>
-            <span className="inline-flex items-center gap-1.5 font-medium text-amber-700 dark:text-amber-400">
-              <span className="inline-block h-0.5 w-3 border-t-2 border-dashed border-amber-500" />
-              右轴：核心搜词排名
-            </span>
-            <span className="inline-flex items-center gap-1.5 font-medium text-sky-700 dark:text-sky-400">
-              <GitCommitHorizontal className="size-3.5 text-sky-500" />
-              垂直打点：App 版本发布节点
-            </span>
-          </div>
-
-          <SegmentedTabs
-            ariaLabel="切换详情时间窗口"
-            size="sm"
-            items={WINDOW_TAB_ITEMS}
-            value={daysWindow}
-            onValueChange={setDaysWindow}
-          />
-        </div>
-
+      <div className="space-y-3.5">
+        {/* Top 4-Card KPI Strip */}
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
           <div className="rounded-lg border border-border bg-muted/25 p-3">
             <div className="text-[11px] text-muted-foreground">
-              窗口期评分数净增
+              累计评分与窗口流速
             </div>
             <div className="mt-0.5 font-mono text-base font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
               {summary?.rating_delta > 0
@@ -544,70 +661,100 @@ export function AppTrajectoryDialog({
                 : `${formatCompactCount(app?.rating_count || 0)} 总评`}
             </div>
             <div className="text-[10.5px] text-muted-foreground tabular-nums">
-              日均流速 +{summary?.daily_rating_velocity ?? 0} 评/天 · 均分{" "}
-              {app?.rating ?? "-"}★
+              均分 {app?.rating ?? "-"}★
+              {app?.current_version_rating &&
+              app.current_version_rating !== app.rating
+                ? ` (现版 ${app.current_version_rating}★)`
+                : ""}{" "}
+              · +{summary?.daily_rating_velocity ?? 0} 评/天
             </div>
           </div>
 
           <div className="rounded-lg border border-border bg-muted/25 p-3">
             <div className="text-[11px] text-muted-foreground">
-              榜单峰值与名次跃升
+              📐 估算总月收入 (含买断)
+            </div>
+            <div className="mt-0.5 font-mono text-base font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+              {revEst && revEst.total_monthly_revenue_mid > 0
+                ? `${formatCompactUsd(revEst.total_monthly_revenue_low)}–${formatCompactUsd(revEst.total_monthly_revenue_high)}`
+                : revEst?.monthly_downloads_mid > 0
+                  ? `${formatCompactCount(revEst.monthly_downloads_mid)} 下载/月`
+                  : "免费 / 未抓内购"}
+            </div>
+            <div className="text-[10.5px] text-muted-foreground tabular-nums">
+              {revEst && revEst.total_monthly_revenue_mid > 0
+                ? `纯订阅 MRR ${formatCompactUsd(revEst.subscription_mrr_mid || 0)} · 买断 ${formatCompactUsd(revEst.onetime_monthly_revenue_mid || 0)}`
+                : `约 ${formatCompactCount(revEst?.monthly_downloads_mid || 0)} 下载/月`}
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-border bg-muted/25 p-3">
+            <div className="text-[11px] text-muted-foreground">
+              榜单峰值与搜词覆盖
             </div>
             <div className="mt-0.5 font-mono text-base font-bold text-violet-700 dark:text-violet-400 tabular-nums">
               {summary?.peak_chart_rank
-                ? `最高 #${summary.peak_chart_rank}`
+                ? `榜单 #${summary.peak_chart_rank}`
                 : rankedKeywords[0]?.search_rank
                   ? `搜词 #${rankedKeywords[0].search_rank}`
                   : "未进 Top 50"}
             </div>
             <div className="text-[10.5px] text-muted-foreground tabular-nums">
-              {summary?.chart_rank_delta > 0
-                ? `窗口内跃升 ▲ +${summary.chart_rank_delta} 名`
+              {rankedKeywords.length > 0
+                ? `覆盖 ${rankedKeywords.length} 条雷达赛道词`
                 : app?.best_chart_type
                   ? String(app.best_chart_type).replace(":", " · ")
-                  : "监控免费榜与畅销榜"}
+                  : "独立应用 / 榜单样本"}
             </div>
           </div>
 
           <div className="rounded-lg border border-border bg-muted/25 p-3">
             <div className="text-[11px] text-muted-foreground">
-              版本迭代节奏
+              发版节奏与跨区空白
             </div>
             <div className="mt-0.5 font-mono text-base font-bold text-sky-700 dark:text-sky-400 tabular-nums">
               近{daysWindow}天发版 {summary?.releases_in_window ?? 0} 次
             </div>
             <div className="text-[10.5px] text-muted-foreground tabular-nums">
-              累计识别 {summary?.total_known_versions ?? versionEvents.length} 个版本 ·{" "}
-              {app?.days_since_update !== null && app?.days_since_update !== undefined
-                ? `${app.days_since_update}天前更新`
-                : "持续追踪"}
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-border bg-muted/25 p-3">
-            <div className="text-[11px] text-muted-foreground">
-              竞品估算总月收入
-            </div>
-            <div className="mt-0.5 font-mono text-base font-bold tabular-nums">
-              {revEst && revEst.total_monthly_revenue_mid > 0
-                ? `${formatCompactUsd(revEst.total_monthly_revenue_low)}–${formatCompactUsd(revEst.total_monthly_revenue_high)}`
-                : revEst?.monthly_downloads_mid > 0
-                  ? `${formatCompactCount(revEst.monthly_downloads_mid)} 下载/月`
-                  : "待抓内购定价"}
-            </div>
-            <div className="text-[10.5px] text-muted-foreground tabular-nums">
-              {revEst && revEst.total_monthly_revenue_mid > 0
-                ? `订阅 MRR ${formatCompactUsd(revEst.subscription_mrr_mid || 0)} · 买断 ${formatCompactUsd(revEst.onetime_monthly_revenue_mid || 0)}`
-                : app?.current_version_rating
-                  ? `当前版评分 ${app.current_version_rating}★`
-                  : `上线 ${app?.age_days ?? "-"} 天`}
+              {missingLocales.length > 0
+                ? `缺 ${missingLocales.join("/")} 高净值语系`
+                : `已覆盖 DE/JA/FR/ES/ZH 全语系`}
             </div>
           </div>
         </div>
 
         {/* Dual-Axis Interactive Chart Card */}
         <Card className="overflow-hidden">
-          <CardContent className="p-3.5 space-y-2.5">
+          <CardContent className="p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-3 text-[11.5px]">
+                <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-400">
+                  <span className="size-2 rounded-full bg-emerald-500" />
+                  左轴：累计评分数
+                </span>
+                <span className="inline-flex items-center gap-1.5 font-medium text-violet-700 dark:text-violet-400">
+                  <span className="size-2 rounded-full bg-violet-500" />
+                  右轴：分类榜排名 (#1置顶)
+                </span>
+                <span className="inline-flex items-center gap-1.5 font-medium text-amber-700 dark:text-amber-400">
+                  <span className="inline-block h-0.5 w-3 border-t-2 border-dashed border-amber-500" />
+                  右轴：搜词排名
+                </span>
+                <span className="inline-flex items-center gap-1 font-medium text-sky-700 dark:text-sky-400">
+                  <GitCommitHorizontal className="size-3.5 text-sky-500" />
+                  发版打点
+                </span>
+              </div>
+
+              <SegmentedTabs
+                ariaLabel="切换详情时间窗口"
+                size="sm"
+                items={WINDOW_TAB_ITEMS}
+                value={daysWindow}
+                onValueChange={setDaysWindow}
+              />
+            </div>
+
             {/* Live Crosshair Readout Bar */}
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/35 px-3 py-1.5 text-xs">
               {activeInspection ? (
@@ -621,7 +768,9 @@ export function AppTrajectoryDialog({
                       <span className="font-mono text-emerald-700 dark:text-emerald-400">
                         评分数:{" "}
                         <strong>
-                          { activeInspection.snap.rating_count.toLocaleString() }
+                          {Number(
+                            activeInspection.snap.rating_count || 0
+                          ).toLocaleString()}
                         </strong>
                         {activeInspection.snap.rating_step_delta > 0
                           ? ` (+${activeInspection.snap.rating_step_delta})`
@@ -637,16 +786,17 @@ export function AppTrajectoryDialog({
                       ) : null}
                       {activeInspection.snap.search_rank ? (
                         <span className="font-mono text-amber-700 dark:text-amber-400">
-                          搜词位: <strong>#{activeInspection.snap.search_rank}</strong>
+                          搜词位:{" "}
+                          <strong>#{activeInspection.snap.search_rank}</strong>
                         </span>
                       ) : null}
                     </>
                   ) : null}
                   {activeInspection.rev ? (
                     <span className="font-mono text-muted-foreground">
-                      当日文字评论: {activeInspection.rev.total_reviews} 条
+                      当日评论: {activeInspection.rev.total_reviews} 条
                       {activeInspection.rev.low_star_reviews > 0
-                        ? ` (含 ${activeInspection.rev.low_star_reviews} 条差评)`
+                        ? ` (${activeInspection.rev.low_star_reviews} 差评)`
                         : ""}
                     </span>
                   ) : null}
@@ -658,16 +808,16 @@ export function AppTrajectoryDialog({
                 </div>
               ) : (
                 <span className="text-muted-foreground">
-                  移动鼠标悬停图表任意节点，可同步查看当日评分数、排名与发版日志
+                  移动鼠标悬停图表任意节点查看当日评分数、排名与发版日志
                 </span>
               )}
               <span className="text-[10.5px] text-muted-foreground">
-                窗口：{payload?.window_start || "--"} → {payload?.window_end || "--"}
+                {payload?.window_start || "--"} → {payload?.window_end || "--"}
               </span>
             </div>
 
             {loading && !payload ? (
-              <div className="flex h-[296px] items-center justify-center text-muted-foreground">
+              <div className="flex h-[268px] items-center justify-center text-muted-foreground">
                 <Loader2 className="size-6 animate-spin" />
               </div>
             ) : (
@@ -677,7 +827,7 @@ export function AppTrajectoryDialog({
                   className="h-auto min-w-[640px] w-full select-none"
                   onMouseMove={handleSvgMouseMove}
                   role="img"
-                  aria-label="竞品30天评分数、榜单排名与版本更新双轴趋势图"
+                  aria-label="竞品评分数、榜单排名与版本更新双轴趋势图"
                 >
                   <defs>
                     <linearGradient
@@ -692,7 +842,6 @@ export function AppTrajectoryDialog({
                     </linearGradient>
                   </defs>
 
-                  {/* Horizontal Grid Lines + Left Y-Axis Labels (Ratings) + Right Y-Axis Labels (Rank) */}
                   {chartModel.ratingTicks.map((rt, idx) => (
                     <g key={`grid-${idx}`}>
                       <line
@@ -728,7 +877,6 @@ export function AppTrajectoryDialog({
                     </text>
                   ))}
 
-                  {/* X-Axis Baseline & Date Ticks */}
                   <line
                     x1={chartModel.padL}
                     y1={chartModel.padT + chartModel.plotH}
@@ -750,7 +898,7 @@ export function AppTrajectoryDialog({
                       />
                       <text
                         x={xt.x}
-                        y={chartModel.svgH - 8}
+                        y={chartModel.svgH - 7}
                         textAnchor="middle"
                         className="fill-muted-foreground font-mono text-[10px]"
                       >
@@ -759,7 +907,6 @@ export function AppTrajectoryDialog({
                     </g>
                   ))}
 
-                  {/* Bottom Subtle Daily Written Review Bars */}
                   {chartModel.reviewBars.map((rb) => (
                     <rect
                       key={`revbar-${rb.date}`}
@@ -776,7 +923,6 @@ export function AppTrajectoryDialog({
                     />
                   ))}
 
-                  {/* Version Release Vertical Milestone Lines & Clickable vX.Y Badges */}
                   {chartModel.versionPins.map((vp) => {
                     const isSelected =
                       selectedVersion === vp.version ||
@@ -838,7 +984,6 @@ export function AppTrajectoryDialog({
                     );
                   })}
 
-                  {/* Active Crosshair Vertical Guide */}
                   {activeInspection?.xCoord !== null &&
                   activeInspection?.xCoord !== undefined ? (
                     <line
@@ -852,7 +997,6 @@ export function AppTrajectoryDialog({
                     />
                   ) : null}
 
-                  {/* Left-Axis Rating Trajectory (Multi-Point Curve OR Single-Point Reference Baseline) */}
                   {chartModel.ratingCoords.length >= 2 ? (
                     <>
                       <path
@@ -881,7 +1025,6 @@ export function AppTrajectoryDialog({
                     />
                   ) : null}
 
-                  {/* Right-Axis Search Rank Trajectory (Amber Dashed) */}
                   {chartModel.searchRankNodes.length >= 2 ? (
                     <path
                       d={chartModel.searchRankPath}
@@ -894,7 +1037,6 @@ export function AppTrajectoryDialog({
                     />
                   ) : null}
 
-                  {/* Right-Axis Category Chart Rank Trajectory (Violet Solid) */}
                   {chartModel.chartRankNodes.length >= 2 ? (
                     <path
                       d={chartModel.chartRankPath}
@@ -917,7 +1059,6 @@ export function AppTrajectoryDialog({
                     />
                   ) : null}
 
-                  {/* Snapshot Data Nodes */}
                   {chartModel.ratingCoords.map((c) => {
                     const isActive = activeInspection?.date === c.date;
                     return (
@@ -963,27 +1104,330 @@ export function AppTrajectoryDialog({
           </CardContent>
         </Card>
 
-        {/* Bottom Switchable Detail Tabs: Version Releases / Snapshots Table / Keywords & Histogram */}
+        {/* 5-Tab 360° App Dossier Switcher */}
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <SegmentedTabs
-              ariaLabel="切换竞品历史明细视图"
+              ariaLabel="切换360度应用情报视图"
               size="sm"
               items={DETAIL_PANEL_TABS}
               value={detailTab}
               onValueChange={setDetailTab}
             />
-            {!app?.has_l5_version_history ? (
-              <span className="text-[11px] text-muted-foreground">
-                提示：点击右下角「实时采集快照 + 版本树」可从 App Store 拉取完整 25 个历史版本日志
-              </span>
+            {painQuotes.length > 0 && detailTab !== "reviews" ? (
+              <button
+                type="button"
+                onClick={() => setDetailTab("reviews")}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-600 hover:underline dark:text-rose-400 cursor-pointer"
+              >
+                <MessageSquareWarning className="size-3.5" />
+                已捕获 {painQuotes.length} 条 1–2★ 愤怒差评 →
+              </button>
             ) : null}
           </div>
 
-          {detailTab === "versions" ? (
+          {detailTab === "monetization" ? (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <div className="space-y-2.5 rounded-lg border border-border p-3">
+                <div className="flex items-center justify-between text-xs font-semibold">
+                  <span>💰 L5 内购档位与订阅/买断分类审计</span>
+                  <TrendingUp className="size-3.5 text-emerald-500" />
+                </div>
+                {classifiedIaps.length > 0 ? (
+                  <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                    {classifiedIaps.map((t: any, i: number) => (
+                      <div
+                        key={i}
+                        className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/25 px-2.5 py-1.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-medium">{t.title}</div>
+                          {t.sku ? (
+                            <div className="truncate font-mono text-[10px] text-muted-foreground">
+                              SKU: {t.sku}
+                            </div>
+                          ) : null}
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <Badge
+                            variant={t.is_subscription ? "emerald" : "amber"}
+                            className="text-[10px]"
+                          >
+                            {PERIOD_BADGE_LABELS[t.period_code] ||
+                              (t.is_subscription ? "周期订阅" : "一次性买断")}
+                          </Badge>
+                          <span className="font-mono font-bold tabular-nums">
+                            {t.price}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    {app?.has_iap_badge
+                      ? "含应用内购买（点击右下角「实时同步快照 + L5 内购/版本树」即可从 Apple 提取全部价格档位）"
+                      : Number(app?.download_price || 0) > 0
+                        ? `付费下载买断应用（$${app.download_price}）`
+                        : "免费或暂未提取到内购档位（可点右下角实时深抓 L5 核验）"}
+                  </p>
+                )}
+
+                {app?.rating_histogram ? (
+                  <div className="pt-1">
+                    <RatingHistogram histogram={app.rating_histogram} />
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="space-y-2.5 rounded-lg border border-border p-3">
+                <div className="flex items-center justify-between text-xs font-semibold">
+                  <span>🎯 命中雷达赛道词 ({rankedKeywords.length} 个)</span>
+                  {missingLocales.length > 0 ? (
+                    <Badge variant="violet" className="text-[10px]">
+                      <Globe2 className="mr-1 size-3" />缺{" "}
+                      {missingLocales.join("/")}
+                    </Badge>
+                  ) : null}
+                </div>
+                {rankedKeywords.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    该应用来自全网实时查询或分类双榜独立巡航，暂未绑定已扫描赛道词。
+                  </p>
+                ) : (
+                  <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                    {rankedKeywords.map((rk: any) => (
+                      <div
+                        key={rk.keyword}
+                        className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/25 px-2.5 py-1.5 text-xs"
+                      >
+                        <div className="min-w-0 flex items-center gap-1.5">
+                          <span className="font-mono text-[11px] font-bold text-amber-600 dark:text-amber-400">
+                            #{rk.search_rank}
+                          </span>
+                          <strong className="truncate">{rk.keyword}</strong>
+                          {rk.asa_popularity ? (
+                            <Badge
+                              variant="emerald"
+                              className="px-1 py-0 font-mono text-[9.5px]"
+                            >
+                              SP {rk.asa_popularity}
+                            </Badge>
+                          ) : null}
+                          {rk.opportunity_score ? (
+                            <span className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
+                              {rk.opportunity_score}分
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <Button
+                            variant="outline"
+                            size="xs"
+                            onClick={() => {
+                              onOpenChange(false);
+                              onOpenKeywordDossier(rk.keyword);
+                            }}
+                          >
+                            解剖
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            title="打开独立深度报告页"
+                            onClick={() => {
+                              onOpenChange(false);
+                              onOpenStandaloneReport(rk.keyword);
+                            }}
+                          >
+                            <ArrowUpRight className="size-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : detailTab === "storefront" ? (
+            <div className="space-y-3">
+              {screenshots.length > 0 ? (
+                <div className="space-y-1.5 rounded-lg border border-border p-3">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold">
+                    <ImageIcon className="size-3.5 text-blue-500" />
+                    <span>
+                      iPhone 真机商店截图 ({screenshots.length} 张 · 点击查看高清原图)
+                    </span>
+                  </div>
+                  <div className="flex gap-2.5 overflow-x-auto pb-1">
+                    {screenshots.slice(0, 8).map((u: string, i: number) => (
+                      <a
+                        key={i}
+                        href={u}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="shrink-0 overflow-hidden rounded-lg border border-border transition-transform hover:scale-[1.01]"
+                      >
+                        <img
+                          src={u}
+                          loading="lazy"
+                          alt={`${app?.name || "App"} screenshot ${i + 1}`}
+                          className="h-44 w-auto object-cover"
+                        />
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <div className="space-y-2 rounded-lg border border-border p-3 text-xs">
+                  <div className="font-semibold">📋 官方技术与本地化规格</div>
+                  <div className="grid grid-cols-2 gap-y-1.5 text-[11.5px]">
+                    <span className="text-muted-foreground">Bundle ID：</span>
+                    <span className="truncate font-mono">
+                      {app?.bundle_id || "-"}
+                    </span>
+                    <span className="text-muted-foreground">最低系统要求：</span>
+                    <span className="font-mono">
+                      iOS {app?.minimum_os_version || "?"}+
+                    </span>
+                    <span className="text-muted-foreground">安装包体积：</span>
+                    <span className="font-mono">{app?.file_size_mb || "-"}</span>
+                    <span className="text-muted-foreground">首次上架日期：</span>
+                    <span className="font-mono">
+                      {app?.release_date
+                        ? String(app.release_date).slice(0, 10)
+                        : "-"}
+                    </span>
+                    <span className="text-muted-foreground">支持语言数：</span>
+                    <span className="font-mono">
+                      {Array.isArray(app?.languages)
+                        ? `${app.languages.length} 种 (${app.languages.slice(0, 6).join(",")})`
+                        : "-"}
+                    </span>
+                    <span className="text-muted-foreground">开发者官网：</span>
+                    <span>
+                      {app?.seller_url ? (
+                        <a
+                          href={app.seller_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="truncate text-blue-600 hover:underline dark:text-blue-400"
+                        >
+                          访问官网 ↗
+                        </a>
+                      ) : (
+                        "-"
+                      )}
+                    </span>
+                  </div>
+                  {app?.description ? (
+                    <div className="mt-2 max-h-32 overflow-y-auto rounded border border-border/60 bg-muted/25 p-2.5 text-[11.5px] leading-relaxed whitespace-pre-line text-muted-foreground">
+                      {app.description}
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="space-y-2 rounded-lg border border-border p-3 text-xs">
+                  <div className="flex items-center justify-between font-semibold">
+                    <span className="flex items-center gap-1.5">
+                      <Layers className="size-3.5 text-violet-500" />
+                      同厂旗下矩阵应用 ({studioSiblings.length} 款)
+                    </span>
+                  </div>
+                  {studioSiblings.length === 0 ? (
+                    <p className="text-muted-foreground">
+                      当前库内未发现该开发者名下的其他应用（独立单包或其余产品尚未入库）。
+                    </p>
+                  ) : (
+                    <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                      {studioSiblings.map((sib: any) => (
+                        <div
+                          key={sib.app_id}
+                          onClick={() => onSelectSiblingApp?.(sib)}
+                          className={cn(
+                            "flex items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/25 px-2.5 py-1.5",
+                            onSelectSiblingApp
+                              ? "cursor-pointer hover:bg-accent/50"
+                              : ""
+                          )}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            {sib.icon_url_100 ? (
+                              <img
+                                src={sib.icon_url_100}
+                                alt=""
+                                className="size-6 shrink-0 rounded border border-border/60 object-cover"
+                              />
+                            ) : null}
+                            <div className="min-w-0">
+                              <div className="truncate font-medium">
+                                {sib.name}
+                              </div>
+                              <div className="truncate text-[10.5px] text-muted-foreground">
+                                {sib.primary_genre || "App"}
+                              </div>
+                            </div>
+                          </div>
+                          <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
+                            {sib.rating ?? "-"}★ (
+                            {formatCompactCount(sib.rating_count)})
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : detailTab === "reviews" ? (
+            painQuotes.length === 0 && recentReviews.length === 0 ? (
+              <div className="rounded-lg border border-border bg-muted/20 p-6 text-center text-xs text-muted-foreground">
+                暂无已采集的文字评论，点击右下角「实时同步快照 + L5 内购/版本树」即可拉取最新用户评价与差评痛点。
+              </div>
+            ) : (
+              <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+                {(painQuotes.length > 0 ? painQuotes : recentReviews).map(
+                  (rv: any, idx: number) => (
+                    <div
+                      key={idx}
+                      className={cn(
+                        "rounded-lg border p-3 text-xs space-y-1",
+                        rv.rating <= 2
+                          ? "border-rose-500/25 bg-rose-500/5"
+                          : "border-border bg-card"
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={cn(
+                            "font-semibold",
+                            rv.rating <= 2
+                              ? "text-rose-600 dark:text-rose-400"
+                              : "text-foreground"
+                          )}
+                        >
+                          {"★".repeat(Math.max(1, Math.min(5, rv.rating || 1)))}{" "}
+                          {rv.title || "用户评价"}
+                        </span>
+                        <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                          {rv.version ? `v${rv.version} · ` : ""}
+                          {rv.date || ""}
+                        </span>
+                      </div>
+                      <p className="leading-relaxed text-muted-foreground">
+                        {rv.body}
+                      </p>
+                    </div>
+                  )
+                )}
+              </div>
+            )
+          ) : detailTab === "versions" ? (
             versionEvents.length === 0 ? (
               <div className="rounded-lg border border-border bg-muted/20 p-6 text-center text-xs text-muted-foreground">
-                暂无已记录的历史版本号，点击右下角「实时采集快照 + 版本树」即可抓取完整发版记录。
+                暂无已记录的历史版本号，点击右下角「实时同步快照 + L5 内购/版本树」即可抓取完整 25 版发版记录。
               </div>
             ) : (
               <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
@@ -1018,13 +1462,11 @@ export function AppTrajectoryDialog({
                           </span>
                           {ev.days_since_prev !== null &&
                           ev.days_since_prev !== undefined ? (
-                            <Badge variant="outline" className="font-mono text-[10px]">
+                            <Badge
+                              variant="outline"
+                              className="font-mono text-[10px]"
+                            >
                               隔 {ev.days_since_prev} 天迭代
-                            </Badge>
-                          ) : null}
-                          {!ev.in_window ? (
-                            <Badge variant="secondary" className="text-[10px]">
-                              早于当前窗口
                             </Badge>
                           ) : null}
                         </div>
@@ -1042,7 +1484,7 @@ export function AppTrajectoryDialog({
                 })}
               </div>
             )
-          ) : detailTab === "snapshots" ? (
+          ) : (
             <div className="max-h-64 overflow-y-auto rounded-lg border border-border">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
@@ -1113,87 +1555,6 @@ export function AppTrajectoryDialog({
                     ))}
                 </tbody>
               </table>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              <div className="space-y-2 rounded-lg border border-border p-3">
-                <div className="text-xs font-semibold">
-                  🎯 命中机会赛道关键词 ({rankedKeywords.length} 个)
-                </div>
-                {rankedKeywords.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">
-                    该应用由分类双榜巡检独立捕获，暂未绑定具体搜索词。
-                  </p>
-                ) : (
-                  <div className="space-y-1.5">
-                    {rankedKeywords.map((rk: any) => (
-                      <div
-                        key={rk.keyword}
-                        className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/25 px-2.5 py-1.5 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <span className="font-mono text-[11px] text-amber-600 dark:text-amber-400">
-                            #{rk.search_rank}
-                          </span>{" "}
-                          <strong className="truncate">{rk.keyword}</strong>
-                          {rk.opportunity_score ? (
-                            <span className="ml-1.5 font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
-                              ({rk.opportunity_score}分)
-                            </span>
-                          ) : null}
-                        </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <Button
-                            variant="outline"
-                            size="xs"
-                            onClick={() => {
-                              onOpenChange(false);
-                              onOpenKeywordDossier(rk.keyword);
-                            }}
-                          >
-                            解剖
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="xs"
-                            onClick={() => {
-                              onOpenChange(false);
-                              onOpenStandaloneReport(rk.keyword);
-                            }}
-                          >
-                            <ArrowUpRight className="size-3.5" />
-                          </Button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="space-y-2.5 rounded-lg border border-border p-3">
-                <div className="flex items-center justify-between text-xs font-semibold">
-                  <span>💰 订阅内购档位与星级结构</span>
-                  <TrendingUp className="size-3.5 text-emerald-500" />
-                </div>
-                {(app?.iap_tiers || []).length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {app.iap_tiers.slice(0, 6).map((t: any, i: number) => (
-                      <Badge key={i} variant="emerald" className="text-[10.5px]">
-                        {t.title}: {t.price}
-                      </Badge>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    {app?.has_iap_badge
-                      ? "含应用内购买（可运行 L5 回填脚本提取各档订阅价格）"
-                      : "免费或买断应用"}
-                  </p>
-                )}
-                {app?.rating_histogram ? (
-                  <RatingHistogram histogram={app.rating_histogram} />
-                ) : null}
-              </div>
             </div>
           )}
         </div>

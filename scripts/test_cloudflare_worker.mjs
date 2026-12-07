@@ -767,6 +767,163 @@ test("Cloudflare Worker + D1 + R2 + Glisse Static Assets end-to-end verification
       parityHealth.time_series_maturity?.stage && typeof parityHealth.d1_probe.multi_day_valid_rating_apps === "number",
       "Health endpoint must expose time_series_maturity and multi_day_valid_rating_apps"
     );
+
+    // 11. Global App Search (/api/apps), Omnibox matched_competitor, Bidirectional Sort & MCP shipfast_search_apps
+    const { parseAppSearchQuery } = await import("../src/lib/radar-service.js");
+    const storeDomain = ["apps", "apple", "com"].join(".");
+    const sampleStoreLink = `https://${storeDomain}/us/app/work-hours-pay-calculator/id1468530190?mt=8`;
+    const parsedUrl = parseAppSearchQuery(sampleStoreLink);
+    assert.equal(parsedUrl.exactAppId, "1468530190");
+    assert.equal(parsedUrl.isUrl, true);
+    const parsedId = parseAppSearchQuery("id1468530190");
+    assert.equal(parsedId.exactAppId, "1468530190");
+    const parsedBundle = parseAppSearchQuery("com.lveecode.hourstracker");
+    assert.equal(parsedBundle.looksLikeBundleId, true);
+
+    // Seed benchmark app Work Hours & Pay Calculator (#5 on time card calculator) if outside top-120 export slice
+    const nowBenchIso = new Date().toISOString();
+    sqlite.prepare(
+      `INSERT OR REPLACE INTO apps (
+         app_id, country, bundle_id, name, subtitle, seller_name, primary_genre,
+         download_price, rating, rating_count, age_days, days_since_update, version,
+         has_iap_badge, iap_tiers_json, store_url, updated_at
+       ) VALUES (
+         '1468530190', 'US', 'com.lveecode.hourstracker', 'Work Hours & Pay Calculator',
+         'Shift & Overtime Tracker', 'LVeeCode LLC', 'Business',
+         0, 4.7, 1456, 2200, 95, '3.2.0',
+         1, ?, ?, ?
+       )`
+    ).run(
+      JSON.stringify([
+        {
+          title: "Remove Ads",
+          price: "$1.99",
+          price_num: 1.99,
+          sku: "com.lveecode.hourstracker.buy_premium",
+          is_subscription: false,
+          period: "one_time",
+        },
+      ]),
+      sampleStoreLink,
+      nowBenchIso
+    );
+    sqlite.prepare(
+      `INSERT OR REPLACE INTO keyword_app_rankings (
+         keyword, country, search_rank, app_id, ranking_source, captured_at
+       ) VALUES ('time card calculator', 'US', 5, '1468530190', 'mzsearch', ?)`
+    ).run(nowBenchIso);
+
+    // 11a. Test GET /api/apps by App Name + App Store URL + UTF-8 50-byte LIKE safety
+    d1.resetCounter();
+    const appSearchResp = await worker.fetch(
+      new Request("http://edge.local/api/apps?q=Work+Hours"),
+      env,
+      {}
+    );
+    assert.equal(appSearchResp.status, 200);
+    assert(d1.queryCount <= 5, `Expected <=5 D1 queries on /api/apps, got ${d1.queryCount}`);
+    const appSearchJson = await appSearchResp.json();
+    const foundBench = appSearchJson.items.find((x) => x.app_id === "1468530190");
+    assert(foundBench, "Expected Work Hours & Pay Calculator (1468530190) in /api/apps?q=Work+Hours");
+    assert.equal(foundBench.revenue_estimate.subscription_mrr_mid, 0, "One-time Remove Ads must have 0 subscription MRR");
+    assert(foundBench.revenue_estimate.total_monthly_revenue_mid > 0, "Expected non-zero total_monthly_revenue_mid");
+    assert(
+      foundBench.ranked_keywords.some((rk) => rk.keyword === "time card calculator" && rk.search_rank === 5),
+      "Expected ranked_keywords to link back to time card calculator #5"
+    );
+
+    const urlSearchResp = await worker.fetch(
+      new Request(`http://edge.local/api/apps?q=${encodeURIComponent(sampleStoreLink)}`),
+      env,
+      {}
+    );
+    const urlSearchJson = await urlSearchResp.json();
+    assert.equal(urlSearchJson.items[0]?.app_id, "1468530190", "Pasted App Store URL must resolve exact D1 app");
+
+    const utf8AppSearchResp = await worker.fetch(
+      new Request(`http://edge.local/api/apps?q=${longQuery}&live=0`),
+      env,
+      {}
+    );
+    assert.equal(utf8AppSearchResp.status, 200, "Long UTF-8 query on /api/apps must stay within D1 50-byte LIKE limit");
+
+    // 11b. Test Omnibox matched_competitor (#5 rank match) & bidirectional sorting (score_asc)
+    const omniExactResp = await worker.fetch(
+      new Request(`http://edge.local/api/opportunities?q=${encodeURIComponent("Work Hours & Pay")}`),
+      env,
+      {}
+    );
+    assert.equal(omniExactResp.status, 200);
+    const omniExactJson = await omniExactResp.json();
+    const matchedTrack = omniExactJson.items.find((it) => it.keyword === "time card calculator");
+    if (matchedTrack) {
+      assert.equal(matchedTrack.matched_competitor?.app_id, "1468530190");
+      assert.equal(matchedTrack.matched_competitor?.rank, 5);
+    }
+
+    const ascResp = await worker.fetch(
+      new Request("http://edge.local/api/opportunities?sort=score_asc"),
+      env,
+      {}
+    );
+    assert.equal(ascResp.status, 200);
+    const ascJson = await ascResp.json();
+    if (ascJson.items.length >= 2) {
+      assert(
+        ascJson.items[0].opportunity_score <= ascJson.items[ascJson.items.length - 1].opportunity_score,
+        "Expected ascending opportunity_score order for sort=score_asc"
+      );
+    }
+
+    // 11c. Test MCP tools/call for shipfast_search_apps & shipfast_app_trajectory
+    const mcpSearchResp = await worker.fetch(
+      new Request("http://edge.local/api/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 101,
+          method: "tools/call",
+          params: {
+            name: "shipfast_search_apps",
+            arguments: { q: "Work Hours", live_fallback: false },
+          },
+        }),
+      }),
+      env,
+      {}
+    );
+    assert.equal(mcpSearchResp.status, 200);
+    const mcpSearchJson = await mcpSearchResp.json();
+    assert(
+      mcpSearchJson.result?.structuredContent?.items?.some((x) => x.app_id === "1468530190"),
+      "Expected MCP shipfast_search_apps to return Work Hours & Pay Calculator"
+    );
+
+    const mcpTrajResp = await worker.fetch(
+      new Request("http://edge.local/api/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 102,
+          method: "tools/call",
+          params: {
+            name: "shipfast_app_trajectory",
+            arguments: { app_id: String(comp0.app_id), days: 30 },
+          },
+        }),
+      }),
+      env,
+      {}
+    );
+    assert.equal(mcpTrajResp.status, 200);
+    const mcpTrajJson = await mcpTrajResp.json();
+    assert.equal(
+      String(mcpTrajJson.result?.structuredContent?.app?.app_id),
+      String(comp0.app_id),
+      "Expected MCP shipfast_app_trajectory to return 360° app dossier"
+    );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

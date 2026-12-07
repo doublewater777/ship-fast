@@ -28,6 +28,7 @@ import {
   jsonResponse,
   patrolChartsAtEdge,
   refreshSingleAppSnapshotAtEdge,
+  searchAppsData,
   syncAsaAtEdge,
 } from "../src/lib/radar-service.js";
 
@@ -129,6 +130,28 @@ export default {
           })
         );
       }
+      if (path === "/api/apps" && request.method === "GET") {
+        const sp = url.searchParams;
+        const liveParam = (sp.get("live") || sp.get("live_fallback") || "").toLowerCase();
+        const liveFallback =
+          liveParam === "1" || liveParam === "true" || liveParam === "always"
+            ? true
+            : liveParam === "auto"
+              ? "auto"
+              : false;
+        return jsonResponse(
+          await searchAppsData(env, {
+            country,
+            q: sp.get("q") || "",
+            category: sp.get("category") || "ALL",
+            monetization: sp.get("monetization") || "ALL",
+            signal: sp.get("signal") || "ALL",
+            sort: sp.get("sort") || "relevance",
+            limit: Number(sp.get("limit") || 30),
+            live_fallback: liveFallback,
+          })
+        );
+      }
       if (path === "/api/app-history" && request.method === "GET") {
         const aid = url.searchParams.get("app_id") || "";
         if (!aid.trim()) return jsonResponse({ error: "Missing app_id" }, 400);
@@ -177,7 +200,7 @@ export default {
         let p;
         if (mode === "enrich_keyword" && body.keyword) {
           p = enrichKeywordAtEdge(env, body.keyword, country);
-        } else if (mode === "snapshot_app" && body.app_id) {
+        } else if ((mode === "snapshot_app" || mode === "ingest_app") && body.app_id) {
           p = refreshSingleAppSnapshotAtEdge(env, String(body.app_id), country);
         } else if (mode === "asa_popularity") {
           const out = await syncAsaAtEdge(env, country, body.asa_credentials || {});

@@ -31,6 +31,7 @@ import {
   getOpportunitiesData,
   getOpportunityDetailData,
   getStatsData,
+  searchAppsData,
 } from "../src/lib/radar-service.js";
 import { formatCompactCount, formatCompactUsd } from "../src/lib/revenue-estimator.js";
 import {
@@ -242,7 +243,9 @@ Commands:
                                  Distressed cash-cow M&A buyout & ASA brand-conquest targets
   movers [--days 30] [--limit 15] [--md]
                                  7-30d rating surge & chart jump radar from app_snapshots
-  history <app_id> [--days 30]   Single competitor 30d dual-axis trajectory + version release milestones
+  apps [--q <text|id|url>] [--monetization ALL|l5_iap|subscription|paid|free] [--signal ALL|rising_star|vulnerable|charted|multi_studio] [--sort relevance|revenue_desc|subscription_mrr_desc|ratings_desc] [--live] [--limit 20] [--md]
+                                 Search all 5,614+ D1 apps + live Apple App Store lookup fallback
+  history <app_id> [--days 30]   Single competitor 360° dossier + 30d dual-axis trajectory
   portfolio [--auto 5 | --keywords "kw1,kw2"] [--months 12|18|24] [--md]
                                  Multi-app capital allocator simulation & LP IC memorandum
   asa-sync [--country US] [--verbose]
@@ -586,6 +589,33 @@ async function main() {
             ? `${a.primary_keyword}${a.asa_popularity ? ` (SP ${a.asa_popularity})` : ""}`
             : "-";
           console.log(`| ${idx + 1} | ${a.severity} | ${a.anomaly_type} | ${kwCell} | ${a.headline} |`);
+        });
+      } else {
+        console.log(JSON.stringify({ data_provenance_contract: PROVENANCE_CONTRACT, ...out }, null, 2));
+      }
+      return;
+    }
+
+    if (cmd === "apps") {
+      const qVal = rest.join(" ").trim() || String(flags.q || "").trim();
+      const out = await searchAppsData(env, {
+        country,
+        q: qVal,
+        category: flags.category || "ALL",
+        monetization: flags.monetization || "ALL",
+        signal: flags.signal || "ALL",
+        sort: flags.sort || (qVal ? "relevance" : "revenue_desc"),
+        limit: Number(flags.limit || 20),
+        live_fallback: flags.live ? true : "auto",
+      });
+      if (asMd) {
+        console.log(`| # | 🍏 App (ID) | 🍏 Developer | 🍏 Rating (Count) | 📐 Total Monthly Rev (Sub MRR) | 🍏 Top Track |`);
+        console.log(`| :- | :- | :- | -: | -: | :- |`);
+        out.items.forEach((a, idx) => {
+          const rev = a.revenue_estimate || {};
+          console.log(
+            `| ${idx + 1} | ${a.name} (${a.app_id})${a.is_live_apple_lookup ? " [LIVE]" : ""} | ${a.seller_name || "-"} | ${a.rating ?? "-"}★ (${formatCompactCount(a.rating_count)}) | ${formatCompactUsd(rev.total_monthly_revenue_mid)} (sub ${formatCompactUsd(rev.subscription_mrr_mid)}) | ${a.top_keyword || "-"} |`
+          );
         });
       } else {
         console.log(JSON.stringify({ data_provenance_contract: PROVENANCE_CONTRACT, ...out }, null, 2));

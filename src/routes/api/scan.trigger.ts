@@ -42,7 +42,7 @@ export const Route = createFileRoute("/api/scan/trigger")({
           });
         }
 
-        if (mode === "snapshot_app" && body.app_id) {
+        if ((mode === "snapshot_app" || mode === "ingest_app") && body.app_id) {
           const out = await refreshSingleAppSnapshotAtEdge(
             env,
             String(body.app_id),
@@ -52,7 +52,7 @@ export const Route = createFileRoute("/api/scan/trigger")({
             started: true,
             is_running: false,
             result: out,
-            message: `📈 已实时刷新 id${out.app_id} 今日快照${out.version_count > 0 ? `并提取 ${out.version_count} 个历史发版节点` : ""}`,
+            message: `${out.ingested_new ? "🍏 已从 App Store 全新收录并深抓" : "📈 已实时刷新"} ${out.name || `id${out.app_id}`}（今日快照${out.iap_count > 0 ? ` · ${out.iap_count} 档 L5 内购` : ""}${out.version_count > 0 ? ` · ${out.version_count} 个历史版本` : ""}）`,
           });
         }
 

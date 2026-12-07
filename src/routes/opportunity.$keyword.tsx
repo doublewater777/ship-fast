@@ -21,6 +21,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { toast } from "sonner";
+import { AdminTokenDialog } from "@/components/admin-token-dialog";
 import { AppTrajectoryDialog } from "@/components/app-trajectory-dialog";
 import {
   DataProvenanceDisclosureBar,
@@ -246,6 +247,7 @@ function OpportunityDetailPage() {
   const [activeTrajectoryApp, setActiveTrajectoryApp] = useState<any | null>(
     null
   );
+  const [tokenDialogOpen, setTokenDialogOpen] = useState(false);
 
   const authHeaders = useCallback((): Record<string, string> => {
     if (typeof window === "undefined") return {};
@@ -305,13 +307,7 @@ function OpportunityDetailPage() {
       });
       const out = await res.json();
       if (res.status === 401) {
-        const entered = window.prompt(
-          "请输入云端 RADAR_ADMIN_TOKEN 以授权触发边缘抓取："
-        );
-        if (entered) {
-          window.localStorage.setItem("radar_admin_token", entered.trim());
-          toast.info("已保存管理员令牌，请再次点击触发");
-        }
+        setTokenDialogOpen(true);
         return;
       }
       toast.success(out.message || "已完成边缘深抓并归档 R2");
@@ -1672,9 +1668,16 @@ function OpportunityDetailPage() {
         onOpenStandaloneReport={(kw) =>
           navigate({ to: "/opportunity/$keyword", params: { keyword: kw } })
         }
+        onSelectSiblingApp={(sib) => setActiveTrajectoryApp(sib)}
+        onRequireAdminToken={() => setTokenDialogOpen(true)}
         onAppRefreshed={() => {
           reloadDetail();
         }}
+      />
+
+      <AdminTokenDialog
+        open={tokenDialogOpen}
+        onOpenChange={setTokenDialogOpen}
       />
     </div>
   );

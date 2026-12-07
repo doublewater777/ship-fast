@@ -24,6 +24,7 @@ import {
   getOpportunityDetailData,
   getStatsData,
   getWorkerHealthData,
+  searchAppsData,
 } from "./radar-service.js";
 
 export const MCP_SERVER_INFO = {
@@ -190,14 +191,44 @@ export const MCP_TOOLS = [
     },
   },
   {
+    name: "shipfast_search_apps",
+    description:
+      "Search all 5,614+ indexed iOS apps in D1 by Name, Developer, App ID, Bundle ID, or App Store URL, with optional live Apple App Store fallback for unindexed apps. Returns L5 IAP tiers, strictly separated Subscription MRR vs One-Time Revenue, ranked tracks, and direct Apple verification URLs.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        q: { type: "string", description: "App name, developer, numeric App ID, Bundle ID, or App Store URL." },
+        category: { type: "string", default: "ALL" },
+        monetization: {
+          type: "string",
+          enum: ["ALL", "l5_iap", "subscription", "paid", "free"],
+          default: "ALL",
+        },
+        signal: {
+          type: "string",
+          enum: ["ALL", "rising_star", "vulnerable", "charted", "multi_studio"],
+          default: "ALL",
+        },
+        sort: {
+          type: "string",
+          enum: ["relevance", "revenue_desc", "subscription_mrr_desc", "ratings_desc", "newest_desc", "stale_desc", "rating_asc"],
+          default: "relevance",
+        },
+        live_fallback: { type: "boolean", default: true },
+        limit: { type: "integer", default: 20 },
+        country: { type: "string", default: "US" },
+      },
+    },
+  },
+  {
     name: "shipfast_app_trajectory",
     description:
-      "Inspect a specific iOS app's historical rating/rank snapshots, version milestones, and official Apple Lookup + RSS verification links.",
+      "Inspect a specific iOS app's 360° metadata, L5 IAP tiers, historical rating/rank snapshots, version milestones, 1-2 star pain reviews, and official Apple Lookup + RSS verification links (auto-hydrates unindexed App Store IDs live).",
     inputSchema: {
       type: "object",
       required: ["app_id"],
       properties: {
-        app_id: { type: "string", description: "Numeric Apple App Store Track ID (e.g. '1498924279')." },
+        app_id: { type: "string", description: "Numeric Apple App Store Track ID (e.g. '1468530190')." },
         days: { type: "integer", default: 30 },
         country: { type: "string", default: "US" },
       },
@@ -457,11 +488,35 @@ async function callMcpTool(name, args = {}, env) {
     };
   }
 
+  if (name === "shipfast_search_apps") {
+    const out = await searchAppsData(env, {
+      country: cc,
+      q: args?.q || "",
+      category: args?.category || "ALL",
+      monetization: args?.monetization || "ALL",
+      signal: args?.signal || "ALL",
+      sort: args?.sort || "relevance",
+      limit: Math.max(1, Math.min(60, Number(args?.limit || 20))),
+      live_fallback: args?.live_fallback !== false ? "auto" : false,
+    });
+    return {
+      provenance: "official_apple_metadata_plus_cohort_revenue_model",
+      ...out,
+      items: (out.items || []).map((it) => ({
+        ...it,
+        verify_urls: appVerifyLinks(it.app_id, cc),
+      })),
+    };
+  }
+
   if (name === "shipfast_app_trajectory") {
     const appId = String(args?.app_id || "").trim();
     if (!appId) throw new Error("Missing required parameter: app_id");
-    const out = await getAppTrajectoryDetail(env, appId, cc, Number(args?.days || 30));
-    if (!out) throw new Error(`App ${appId} not found in ${cc} database`);
+    const out = await getAppTrajectoryDetail(env, appId, {
+      country: cc,
+      days: Number(args?.days || 30),
+    });
+    if (!out) throw new Error(`App ${appId} not found in ${cc} App Store`);
     return {
       provenance: "official_apple_snapshots_and_version_history",
       verify_urls: appVerifyLinks(appId, cc),
