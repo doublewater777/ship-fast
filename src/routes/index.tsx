@@ -186,11 +186,11 @@ const CROWDING_ITEMS = [
 ];
 
 const REPLICABILITY_ITEMS = [
-  { value: "ALL", label: "全部评级（含避坑样本）" },
-  { value: "SA", label: "🟢 S+A 绿灯真可跟" },
-  { value: "S", label: "🟢 S级 闭眼必跟" },
-  { value: "B", label: "🟡 B级 带预算/内容跟" },
-  { value: "D", label: "🔴 D级 假蓝海避坑" },
+  { value: "ALL", label: "全部研究优先级（含高风险样本）" },
+  { value: "SA", label: "🟢 S+A 优先调研赛道" },
+  { value: "S", label: "🟢 S级 · P0 优先调研" },
+  { value: "B", label: "🟡 B级 · P2 需验证" },
+  { value: "D", label: "🔴 D级 · 暂缓/高风险" },
 ];
 
 const STAGE_ITEMS = [

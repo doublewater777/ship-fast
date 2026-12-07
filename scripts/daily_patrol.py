@@ -309,7 +309,7 @@ def detect_three_engine_anomalies(
               ON a.app_id = s_now.app_id AND a.country = s_now.country
             WHERE s_now.country = ? AND s_now.snapshot_date = ?
               AND (
-                (s_now.rating_count - s_prev.rating_count) >= 15
+                (s_now.rating_count IS NOT NULL AND s_prev.rating_count IS NOT NULL AND (s_now.rating_count - s_prev.rating_count) >= 15)
                 OR (s_prev.chart_rank IS NOT NULL AND s_now.chart_rank IS NOT NULL AND (s_prev.chart_rank - s_now.chart_rank) >= 8)
               )
             ORDER BY CASE WHEN a.age_days IS NOT NULL AND a.age_days <= 365 THEN (s_now.rating_count - s_prev.rating_count) * 3 ELSE (s_now.rating_count - s_prev.rating_count) END DESC

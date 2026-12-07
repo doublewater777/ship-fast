@@ -606,7 +606,7 @@ class RadarDB:
         self,
         app_id: str,
         country: str,
-        rating_count: int,
+        rating_count: Optional[int],
         rating: Optional[float],
         search_rank: Optional[int] = None,
         chart_rank: Optional[int] = None,
@@ -614,6 +614,8 @@ class RadarDB:
     ) -> None:
         today = utc_today_str()
         now = utc_now_iso()
+        # NEVER coerce missing rating_count into 0 (causes false drops/deltas in time-series)
+        clean_rc = int(rating_count) if rating_count is not None else None
         self.conn.execute(
             """
             INSERT INTO app_snapshots (
@@ -621,7 +623,11 @@ class RadarDB:
                 best_search_rank, chart_rank, chart_type, captured_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(app_id, country, snapshot_date) DO UPDATE SET
-                rating_count = MAX(app_snapshots.rating_count, excluded.rating_count),
+                rating_count = CASE
+                    WHEN excluded.rating_count IS NULL THEN app_snapshots.rating_count
+                    WHEN app_snapshots.rating_count IS NULL THEN excluded.rating_count
+                    ELSE MAX(app_snapshots.rating_count, excluded.rating_count)
+                END,
                 rating = COALESCE(excluded.rating, app_snapshots.rating),
                 best_search_rank = CASE
                     WHEN excluded.best_search_rank IS NULL THEN app_snapshots.best_search_rank
@@ -640,7 +646,7 @@ class RadarDB:
                 str(app_id),
                 country.upper(),
                 today,
-                int(rating_count or 0),
+                clean_rc,
                 rating,
                 search_rank,
                 chart_rank,
@@ -941,7 +947,11 @@ class RadarDB:
             self.record_snapshot(
                 app_id=aid,
                 country=cc,
-                rating_count=int(app.get("rating_count") or 0),
+                rating_count=(
+                    int(app["rating_count"])
+                    if app.get("rating_count") is not None
+                    else None
+                ),
                 rating=app.get("rating"),
                 chart_rank=c_rank,
                 chart_type=chart_type,

@@ -539,71 +539,147 @@ export function analyzeTrackReplicability(
     0
   );
 
-  // Compute Replicability Score (0 - 100)
-  let repScore = 50;
-  repScore += (mixByKey.aso_organic || 0) * 0.42;
-  repScore += (mixByKey.legacy_incumbent || 0) * 0.36;
-  repScore += (mixByKey.viral_hook || 0) * 0.12;
-  repScore += (mixByKey.paid_matrix || 0) * 0.05;
-  repScore -= (mixByKey.editorial_brand || 0) * 0.55;
+  // Compute 6 Independent Auditable Research Dimensions (0 - 100 each)
+  const clamp = (v) => Math.max(0, Math.min(100, Math.round(v)));
+  const asaSp = Number(task?.asa_popularity || 0);
+  const top5L5Count = top5.filter(
+    (c) =>
+      c?.revenue_estimate?.price_source === "iap_tiers" ||
+      c?.revenue_estimate?.price_source === "paid_upfront" ||
+      (Array.isArray(c?.iap_tiers) && c.iap_tiers.length > 0)
+  ).length;
+  const subVerifiedCount = top5.filter(
+    (c) => Boolean(c?.revenue_estimate?.has_subscription)
+  ).length;
+  const subMrrMid = Number(
+    task?.market_estimate?.subscription_mrr_mid ?? mrrMid
+  );
 
-  repScore += Math.min(14, painTargets * 4.5);
-  repScore += Math.min(10, missingLocaleAvg * 2.2);
-  repScore += snipeableCount >= 3 ? 8 : snipeableCount === 0 ? -15 : 0;
-  repScore += monetizedCount >= 2 ? 7 : monetizedCount === 0 ? -16 : 0;
+  // 1. Market Size (0-100): strictly differentiates $200/mo micro-niches from $30k+/mo real markets
+  const mrrLogScore = mrrMid > 0 ? Math.min(82, Math.log10(Math.max(10, mrrMid)) * 18.5 - 12) : 8;
+  const asaBonus = asaSp >= 65 ? 18 : asaSp >= 55 ? 12 : asaSp >= 40 ? 6 : 0;
+  const marketSizeScore = clamp(mrrLogScore + asaBonus);
+
+  // 2. Entry Feasibility (0-100): barriers, clones, giants, hardware/IP traps
+  let entryFeas = 78;
+  entryFeas -= cloneCount >= 6 ? 45 : cloneCount >= 5 ? 32 : cloneCount >= 3 ? 14 : 0;
+  entryFeas -= giantCount >= 3 ? 42 : giantCount === 2 ? 22 : giantCount === 1 ? 8 : 0;
+  entryFeas -= hardwareCount >= 2 ? 45 : hardwareCount === 1 ? 15 : 0;
+  entryFeas -= creatorIpCount >= 2 ? 35 : 0;
+  entryFeas += Math.min(14, painTargets * 4.5);
+  entryFeas += snipeableCount >= 3 ? 8 : snipeableCount === 0 ? -15 : 0;
+  const entryFeasibilityScore = clamp(entryFeas);
+
+  // 3. Acquisition Fit (0-100): organic ASO + legacy snipeability + localization arbitrage
+  const acqFit =
+    (mixByKey.aso_organic || 0) * 0.95 +
+    (mixByKey.legacy_incumbent || 0) * 0.8 +
+    (mixByKey.viral_hook || 0) * 0.35 +
+    (mixByKey.paid_matrix || 0) * 0.25 -
+    (mixByKey.editorial_brand || 0) * 0.5 +
+    Math.min(16, missingLocaleAvg * 3.5);
+  const acquisitionFitScore = clamp(acqFit);
+
+  // 4. Monetization (0-100): proven paying demand & recurring subscription validation
+  let monScore = 15 + monetizedCount * 14 + subVerifiedCount * 8;
+  if (subMrrMid >= 10000) monScore += 18;
+  else if (subMrrMid >= 2500) monScore += 10;
+  else if (mrrMid < 1200) monScore -= 18;
+  const monetizationScore = clamp(monScore);
+
+  // 5. Profitability (0-100): on-device zero marginal cost + sustainable unit economics
+  const isOnDevice = String(task?.cost_profile || "on_device") === "on_device";
+  const profitabilityScore = clamp(
+    (isOnDevice ? 78 : 54) + (subVerifiedCount >= 2 ? 12 : 0) - (mixByKey.paid_matrix >= 45 ? 16 : 0)
+  );
+
+  // 6. Evidence Confidence (0-100): how solid the underlying official evidence is
+  const evidenceConfidenceScore = clamp(
+    20 +
+      (asaSp > 0 ? 25 : 0) +
+      Math.round((top5L5Count / Math.max(1, top5.length)) * 35) +
+      (Number(task?.pain_target_count || 0) > 0 ? 10 : 0) +
+      (Number(task?.max_monthly_reviews || 0) >= 3 ? 10 : 0)
+  );
+
+  const researchScorecard = {
+    market_size: marketSizeScore,
+    entry_feasibility: entryFeasibilityScore,
+    acquisition_fit: acquisitionFitScore,
+    monetization: monetizationScore,
+    profitability: profitabilityScore,
+    evidence_confidence: evidenceConfidenceScore,
+  };
+
+  // Composite Research Priority Score (0 - 100): weighted across market size + feasibility + fit + monetization
+  let repScore =
+    marketSizeScore * 0.26 +
+    entryFeasibilityScore * 0.28 +
+    acquisitionFitScore * 0.20 +
+    monetizationScore * 0.16 +
+    profitabilityScore * 0.10;
 
   const trapWarnings = [];
   let hardTrap = false;
 
   if (hardwareCount >= 2) {
-    repScore -= 35;
+    repScore -= 30;
     hardTrap = true;
     trapWarnings.push("前排多款产品强绑定蓝牙/实体硬件，纯软件跟进转化极低");
   }
   if (giantCount >= 3) {
-    repScore -= 32;
+    repScore -= 28;
     hardTrap = true;
     trapWarnings.push("Top-5 被大厂/国民级免费品牌锁死，缺乏独立团队生存缝隙");
   }
   if (creatorIpCount >= 2) {
-    repScore -= 25;
+    repScore -= 22;
     hardTrap = true;
     trapWarnings.push("依赖网红个人 IP 粉丝变现，流量无法通过词根复制");
   }
   if (isCrowded) {
-    repScore -= 26;
+    repScore -= 22;
     hardTrap = cloneCount >= 6;
-    trapWarnings.push(`近半年已有 ${cloneCount} 款同类新包扎堆涌入，存在 Vibe Coding 内卷踩踏`);
+    trapWarnings.push(`近半年已有 ${cloneCount} 款同类新包扎堆涌入，存在内卷踩踏风险`);
   } else if (cloneCount >= 3) {
-    repScore -= 10;
+    repScore -= 8;
     trapWarnings.push(`近期已有 ${cloneCount} 款新包试水，需靠差异化痛点切入避免同质化`);
   }
   if (monetizedCount === 0 && mrrMid < 1200) {
-    repScore -= 18;
+    repScore -= 16;
     trapWarnings.push("前排竞品普遍未验证内购订阅付费，用户付费意愿存疑");
+  }
+  if (marketSizeScore < 42 && !hardTrap) {
+    trapWarnings.push("赛道 Top-5 估算月收入盘子偏小，仅适合作为极简长尾练手，不建议按高优先大盘立项");
   }
 
   repScore = Math.max(8, Math.min(98, Math.round(repScore)));
 
-  // Determine Traffic-Light Grade: S / A / B / D
+  // Research Priority Grade (represents research priority, NEVER guaranteed success!)
   let grade = "B";
-  let verdictLabel = "🟡 B级 · 带预算/内容跟";
+  let verdictLabel = "🟡 B级 · P2 需预算/小盘验证";
   let trafficLight = "yellow";
   let badgeVariant = "amber";
 
   if (hardTrap || repScore < 45) {
     grade = "D";
-    verdictLabel = "🔴 D级 · 避坑禁跟";
+    verdictLabel = "🔴 D级 · 暂缓/高风险";
     trafficLight = "red";
     badgeVariant = "rose";
-  } else if (repScore >= 76 && cloneCount <= 2 && monetizedCount >= 1) {
+  } else if (
+    repScore >= 75 &&
+    marketSizeScore >= 48 &&
+    entryFeasibilityScore >= 65 &&
+    cloneCount <= 2 &&
+    monetizedCount >= 1
+  ) {
     grade = "S";
-    verdictLabel = "🟢 S级 · 闭眼必跟";
+    verdictLabel = "🟢 S级 · P0 优先调研";
     trafficLight = "green";
     badgeVariant = "emerald";
-  } else if (repScore >= 62) {
+  } else if (repScore >= 60 && entryFeasibilityScore >= 52) {
     grade = "A";
-    verdictLabel = "🟢 A级 · 优选可跟";
+    verdictLabel = "🟢 A级 · P1 推荐调研";
     trafficLight = "green";
     badgeVariant = "emerald";
   }
@@ -645,6 +721,8 @@ export function analyzeTrackReplicability(
     grade,
     score: repScore,
     verdict_label: verdictLabel,
+    priority_disclaimer: "评分代表研究优先级，不代表开发成功概率；立项前请逐项核验 6 维分项与证据确信度。",
+    research_scorecard: researchScorecard,
     traffic_light: trafficLight,
     badge_variant: badgeVariant,
     can_follow: grade === "S" || grade === "A" || grade === "B",

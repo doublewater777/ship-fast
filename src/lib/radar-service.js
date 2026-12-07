@@ -79,7 +79,7 @@ export function invalidateRadarCache(rawEnv) {
   }
 }
 
-async function readR2Snapshot(rawEnv, snapName, maxAgeMs = R2_SNAPSHOT_MAX_AGE_MS) {
+async function readR2SnapshotWithMeta(rawEnv, snapName, maxAgeMs = R2_SNAPSHOT_MAX_AGE_MS) {
   if (!IS_WORKERD_RUNTIME) return undefined;
   const env = resolveRadarEnv(rawEnv);
   if (!env.RAW_BUCKET || typeof env.RAW_BUCKET.get !== "function") return undefined;
@@ -89,10 +89,18 @@ async function readR2Snapshot(rawEnv, snapName, maxAgeMs = R2_SNAPSHOT_MAX_AGE_M
     const parsed = JSON.parse(await obj.text());
     const ts = parsed?.generated_at ? Date.parse(parsed.generated_at) : 0;
     if (ts > 0 && Date.now() - ts > maxAgeMs) return undefined;
-    return parsed?.data;
+    return {
+      data: parsed?.data,
+      generated_at: parsed?.generated_at || null,
+    };
   } catch {
     return undefined;
   }
+}
+
+async function readR2Snapshot(rawEnv, snapName, maxAgeMs = R2_SNAPSHOT_MAX_AGE_MS) {
+  const res = await readR2SnapshotWithMeta(rawEnv, snapName, maxAgeMs);
+  return res ? res.data : undefined;
 }
 
 function writeR2Snapshot(rawEnv, snapName, data) {
@@ -596,8 +604,22 @@ export async function getStatsData(rawEnv, country = "US") {
   const cacheKey = `stats:${cc}`;
   const cached = getIsolateCache(cacheKey);
   if (cached) return cached;
-  const r2Snap = await readR2Snapshot(preEnv, `stats_${cc}`);
-  if (r2Snap) return setIsolateCache(cacheKey, r2Snap, 300_000);
+  const r2Meta = await readR2SnapshotWithMeta(preEnv, `stats_${cc}`);
+  if (r2Meta?.data) {
+    const hydrated = {
+      ...r2Meta.data,
+      storage_backend: preEnv.RAW_BUCKET ? "cloudflare-d1+r2" : "cloudflare-d1",
+      db_file: `D1(${preEnv.__d1_binding_name || "DB"}) + R2(${preEnv.__r2_binding_name || "unbound"})`,
+      binding_info: {
+        d1_binding: preEnv.__d1_binding_name || "DB",
+        r2_binding: preEnv.__r2_binding_name || null,
+        r2_bound: Boolean(preEnv.RAW_BUCKET),
+      },
+      data_source: "r2_snapshot",
+      generated_at: r2Meta.generated_at,
+    };
+    return setIsolateCache(cacheKey, hydrated, 300_000);
+  }
   const env = await ensureD1Schema(preEnv);
 
   // Single pass over keyword_tasks (~280 rows instead of 4 separate queries) + single pass over apps
@@ -665,12 +687,15 @@ export async function getStatsData(rawEnv, country = "US") {
 
   const result = {
     country: cc,
-    storage_backend: "cloudflare-d1+r2",
+    storage_backend: env.RAW_BUCKET ? "cloudflare-d1+r2" : "cloudflare-d1",
     db_file: `D1(${env.__d1_binding_name || "DB"}) + R2(${env.__r2_binding_name || "unbound"})`,
     binding_info: {
       d1_binding: env.__d1_binding_name || "DB",
       r2_binding: env.__r2_binding_name || null,
+      r2_bound: Boolean(env.RAW_BUCKET),
     },
+    data_source: "d1_live",
+    generated_at: new Date().toISOString(),
     task_stages: taskStages,
     signal_counts: signalCounts,
     total_unique_apps: Number(appAggRow?.total_apps || 0),
@@ -1616,12 +1641,18 @@ export async function patrolChartsAtEdge(rawEnv, country = "US") {
                  best_search_rank, chart_rank, chart_type, captured_at
                ) VALUES (
                  ?, ?, ?,
-                 COALESCE((SELECT rating_count FROM apps WHERE app_id = ? AND country = ?), 0),
+                 (SELECT CASE WHEN rating_count IS NOT NULL AND (rating_count > 0 OR rating IS NOT NULL) THEN rating_count ELSE NULL END FROM apps WHERE app_id = ? AND country = ?),
                  (SELECT rating FROM apps WHERE app_id = ? AND country = ?),
                  (SELECT MIN(search_rank) FROM keyword_app_rankings WHERE app_id = ? AND country = ?),
                  ?, ?, ?
                )
                ON CONFLICT(app_id, country, snapshot_date) DO UPDATE SET
+                 rating_count = CASE
+                   WHEN excluded.rating_count IS NULL THEN app_snapshots.rating_count
+                   WHEN app_snapshots.rating_count IS NULL THEN excluded.rating_count
+                   ELSE MAX(app_snapshots.rating_count, excluded.rating_count)
+                 END,
+                 rating = COALESCE(excluded.rating, app_snapshots.rating),
                  chart_rank = CASE
                    WHEN app_snapshots.chart_rank IS NULL THEN excluded.chart_rank
                    ELSE MIN(app_snapshots.chart_rank, excluded.chart_rank)
@@ -1772,10 +1803,17 @@ export async function getMoversAndShakersData(rawEnv, opts = {}) {
   const cachedMov = getIsolateCache(movCacheKey);
   if (cachedMov) return cachedMov;
 
-  if (alertFilter === "ALL" && category === "ALL" && !qLike && windowDays === 30) {
-    const r2Mov = await readR2Snapshot(preEnv, `movers_30_${cc}`);
-    if (r2Mov && Array.isArray(r2Mov.items)) {
-      const sliced = limit < r2Mov.items.length ? { ...r2Mov, items: r2Mov.items.slice(0, limit) } : r2Mov;
+  if (alertFilter === "ALL" && category === "ALL" && !qLike && windowDays <= 30) {
+    const r2MovMeta = await readR2SnapshotWithMeta(preEnv, `movers_30_${cc}`);
+    if (r2MovMeta?.data && Array.isArray(r2MovMeta.data.items)) {
+      const r2Mov = r2MovMeta.data;
+      const sliced = {
+        ...r2Mov,
+        window_days: windowDays,
+        data_source: "r2_snapshot",
+        generated_at: r2MovMeta.generated_at,
+        items: limit < r2Mov.items.length ? r2Mov.items.slice(0, limit) : r2Mov.items,
+      };
       return setIsolateCache(movCacheKey, sliced, 180_000);
     }
   }
@@ -1808,11 +1846,21 @@ export async function getMoversAndShakersData(rawEnv, opts = {}) {
       if (!earliestDate || dStr < earliestDate) earliestDate = dStr;
       if (!latestDate || dStr > latestDate) latestDate = dStr;
     }
+    const parsedRating =
+      sr.rating !== null && sr.rating !== undefined ? Number(sr.rating) : null;
+    // Hard invariant: never coerce NULL or chart-only placeholder (rating_count=0 & rating=NULL) into 0!
+    const rawRc =
+      sr.rating_count !== null && sr.rating_count !== undefined
+        ? Number(sr.rating_count)
+        : null;
+    const validRatingCount =
+      rawRc === null || (rawRc === 0 && parsedRating === null) ? null : rawRc;
+
     if (!snapsByApp.has(aid)) snapsByApp.set(aid, []);
     snapsByApp.get(aid).push({
       date: dStr,
-      rating_count: Number(sr.rating_count || 0),
-      rating: sr.rating !== null && sr.rating !== undefined ? Number(sr.rating) : null,
+      rating_count: validRatingCount,
+      rating: parsedRating,
       search_rank: sr.best_search_rank !== null && sr.best_search_rank !== undefined ? Number(sr.best_search_rank) : null,
       chart_rank: sr.chart_rank !== null && sr.chart_rank !== undefined ? Number(sr.chart_rank) : null,
       chart_type: sr.chart_type || null,
@@ -1820,15 +1868,27 @@ export async function getMoversAndShakersData(rawEnv, opts = {}) {
   }
 
   let multiPointApps = 0;
+  let multiPointValidRatingApps = 0;
   const multiSnapDeltaIds = [];
   for (const [aid, pts] of snapsByApp.entries()) {
     pts.sort((a, b) => String(a.date).localeCompare(String(b.date)));
     if (pts.length >= 2 && pts[0].date !== pts[pts.length - 1].date) {
       multiPointApps += 1;
+      const validRatingPts = pts.filter((p) => p.rating_count !== null);
+      let hasRatingGain = false;
       if (
-        pts[pts.length - 1].rating_count > pts[0].rating_count ||
-        (pts[pts.length - 1].chart_rank && (!pts[0].chart_rank || pts[pts.length - 1].chart_rank < pts[0].chart_rank))
+        validRatingPts.length >= 2 &&
+        validRatingPts[0].date !== validRatingPts[validRatingPts.length - 1].date
       ) {
+        multiPointValidRatingApps += 1;
+        hasRatingGain =
+          validRatingPts[validRatingPts.length - 1].rating_count >
+          validRatingPts[0].rating_count;
+      }
+      const hasChartGain =
+        Boolean(pts[pts.length - 1].chart_rank) &&
+        (!pts[0].chart_rank || pts[pts.length - 1].chart_rank < pts[0].chart_rank);
+      if (hasRatingGain || hasChartGain) {
         multiSnapDeltaIds.push(aid);
       }
     }
@@ -1885,60 +1945,65 @@ export async function getMoversAndShakersData(rawEnv, opts = {}) {
 
   for (const a of appRows) {
     const aid = String(a.app_id);
+    // Hard invariant: NEVER synthesize fake virtual points; use ONLY real recorded app_snapshots!
     const pts = snapsByApp.get(aid) ? [...snapsByApp.get(aid)] : [];
-    const curRatings = Number(a.rating_count || 0);
+    const curRatings =
+      a.rating_count !== null && a.rating_count !== undefined
+        ? Number(a.rating_count)
+        : null;
     const curChart = a.best_chart_rank !== null && a.best_chart_rank !== undefined ? Number(a.best_chart_rank) : null;
     const curSrank = pts.length > 0 ? pts[pts.length - 1].search_rank ?? null : null;
 
-    // If `apps` has newer live state than the last recorded snapshot date, append virtual live point
-    if (pts.length === 1 && pts[0].date !== todayIsoDate) {
-      if (
-        curRatings !== pts[0].rating_count ||
-        curChart !== pts[0].chart_rank
-      ) {
-        pts.push({
-          date: todayIsoDate,
-          rating_count: curRatings,
-          rating: a.rating !== null ? Number(a.rating) : null,
-          search_rank: curSrank,
-          chart_rank: curChart,
-          chart_type: a.best_chart_type || pts[0].chart_type,
-        });
-      }
-    }
-
-    const firstPt = pts[0] || {
-      date: todayIsoDate,
-      rating_count: curRatings,
-      chart_rank: curChart,
-      search_rank: curSrank,
-    };
-    const lastPt = pts[pts.length - 1] || firstPt;
-
-    const spanDays = Math.max(
-      1,
-      Math.round((Date.parse(lastPt.date) - Date.parse(firstPt.date)) / 86400000) || 1
+    const firstPt = pts[0] || null;
+    const lastPt = pts.length > 0 ? pts[pts.length - 1] : null;
+    const hasMultiSnap = Boolean(
+      firstPt && lastPt && pts.length >= 2 && lastPt.date !== firstPt.date
     );
-    const hasMultiSnap = pts.length >= 2 && lastPt.date !== firstPt.date;
-
-    const ratingDelta = hasMultiSnap
-      ? Math.max(0, lastPt.rating_count - firstPt.rating_count)
+    const spanDays = hasMultiSnap
+      ? Math.max(
+          1,
+          Math.round((Date.parse(lastPt.date) - Date.parse(firstPt.date)) / 86400000) || 1
+        )
       : 0;
-    const ratingGrowthPct =
-      hasMultiSnap && firstPt.rating_count > 0
-        ? Number(((ratingDelta / firstPt.rating_count) * 100).toFixed(1))
-        : 0;
 
-    // Combine exact snapshot daily rating delta with L4 30-day review velocity fallback
+    // Hard invariant: rating delta & daily velocity require >= 2 distinct dates with VALID non-null rating_count!
+    const validRatingPts = pts.filter((p) => p.rating_count !== null);
+    const hasValidRatingMultiSnap =
+      validRatingPts.length >= 2 &&
+      validRatingPts[0].date !== validRatingPts[validRatingPts.length - 1].date;
+    const firstValidRcPt = hasValidRatingMultiSnap ? validRatingPts[0] : null;
+    const lastValidRcPt = hasValidRatingMultiSnap
+      ? validRatingPts[validRatingPts.length - 1]
+      : null;
+    const ratingSpanDays = hasValidRatingMultiSnap
+      ? Math.max(
+          1,
+          Math.round(
+            (Date.parse(lastValidRcPt.date) - Date.parse(firstValidRcPt.date)) / 86400000
+          ) || 1
+        )
+      : 0;
+
+    const ratingDelta = hasValidRatingMultiSnap
+      ? lastValidRcPt.rating_count - firstValidRcPt.rating_count
+      : null;
+    const ratingGrowthPct =
+      hasValidRatingMultiSnap && firstValidRcPt.rating_count > 0 && ratingDelta !== null
+        ? Number(((ratingDelta / firstValidRcPt.rating_count) * 100).toFixed(1))
+        : null;
+
+    // Hard invariant: NEVER fall back daily_rating_velocity to L4 review estimates!
+    const dailyRatingVelocity =
+      hasValidRatingMultiSnap && ratingDelta !== null
+        ? Number((ratingDelta / ratingSpanDays).toFixed(1))
+        : null;
     const estMonthlyReviews = Number(a.est_monthly_written_reviews || 0);
-    const estDailyRatingsFromL4 = Number(((estMonthlyReviews * 6.5) / 30).toFixed(1));
-    const dailyRatingVelocity = hasMultiSnap && ratingDelta > 0
-      ? Number((ratingDelta / spanDays).toFixed(1))
-      : estDailyRatingsFromL4;
+    const estDailyRatingsFromL4 =
+      estMonthlyReviews > 0 ? Number(((estMonthlyReviews * 6.5) / 30).toFixed(1)) : null;
 
     let chartRankDelta = 0;
     let isNewChartEntry = false;
-    const effectiveChartRank = lastPt.chart_rank ?? curChart;
+    const effectiveChartRank = lastPt?.chart_rank ?? curChart;
     if (hasMultiSnap) {
       if (firstPt.chart_rank && lastPt.chart_rank) {
         chartRankDelta = firstPt.chart_rank - lastPt.chart_rank;
@@ -1957,13 +2022,22 @@ export async function getMoversAndShakersData(rawEnv, opts = {}) {
     const isNewRocket =
       ageDays !== null &&
       ageDays <= 120 &&
-      (curRatings >= 15 || dailyRatingVelocity >= 0.5 || Boolean(effectiveChartRank));
+      ((curRatings !== null && curRatings >= 15) ||
+        (dailyRatingVelocity !== null && dailyRatingVelocity >= 0.5) ||
+        Boolean(effectiveChartRank));
 
     const alerts = [];
-    if (ratingDelta >= 5 || dailyRatingVelocity >= 2.5 || estMonthlyReviews >= 12) {
+    // rating_surge ONLY fires on real positive multi-day rating delta!
+    if (
+      hasValidRatingMultiSnap &&
+      ratingDelta !== null &&
+      ratingDelta >= 5 &&
+      dailyRatingVelocity !== null &&
+      dailyRatingVelocity >= 2.5
+    ) {
       alerts.push("rating_surge");
     }
-    if (chartRankDelta >= 3 || isNewChartEntry || (effectiveChartRank && effectiveChartRank <= 35)) {
+    if (chartRankDelta >= 3 || isNewChartEntry) {
       alerts.push("chart_jump");
     }
     if (isNewRocket) {
@@ -1977,8 +2051,10 @@ export async function getMoversAndShakersData(rawEnv, opts = {}) {
     if (alertFilter !== "ALL" && !alerts.includes(alertFilter)) continue;
 
     // Composite Anomaly Surge Score (0 - 100)
+    const posRatingDelta = ratingDelta !== null && ratingDelta > 0 ? ratingDelta : 0;
+    const posVelocity = dailyRatingVelocity !== null && dailyRatingVelocity > 0 ? dailyRatingVelocity : 0;
     let surgeScore = 0;
-    surgeScore += Math.min(42, ratingDelta * 1.1 + dailyRatingVelocity * 3.8);
+    surgeScore += Math.min(42, posRatingDelta * 1.1 + posVelocity * 3.8);
     surgeScore += Math.min(28, chartRankDelta > 0 ? 10 + chartRankDelta * 0.9 : effectiveChartRank ? Math.max(4, (100 - effectiveChartRank) * 0.22) : 0);
     surgeScore += isNewRocket ? 22 : 0;
     surgeScore += Math.min(12, searchRankDelta > 0 ? searchRankDelta * 2.5 : 0);
@@ -1994,18 +2070,18 @@ export async function getMoversAndShakersData(rawEnv, opts = {}) {
       icon_url_100: a.icon_url_100,
       download_price: a.download_price,
       rating: a.rating,
-      rating_count: curRatings,
+      rating_count: curRatings ?? 0,
       current_version_rating: a.current_version_rating,
       age_days: ageDays,
       days_since_update: a.days_since_update,
       best_chart_rank: effectiveChartRank,
-      best_chart_type: a.best_chart_type || lastPt.chart_type,
+      best_chart_type: a.best_chart_type || lastPt?.chart_type || null,
       has_iap_badge: Boolean(a.has_iap_badge),
       iap_tiers: parseJsonCol(a.iap_tiers_json, []),
       est_monthly_written_reviews: estMonthlyReviews,
       store_url: a.store_url,
       top_keyword: a.top_keyword || null,
-      best_search_rank: lastPt.search_rank ?? curSrank,
+      best_search_rank: lastPt?.search_rank ?? curSrank,
     };
     const revEst = estimateAppRevenue(parsedApp);
 
@@ -2015,25 +2091,24 @@ export async function getMoversAndShakersData(rawEnv, opts = {}) {
       surge_score: surgeScore,
       alerts,
       has_multi_snapshot: hasMultiSnap,
+      has_valid_rating_multi_snapshot: hasValidRatingMultiSnap,
       span_days: hasMultiSnap ? spanDays : 0,
       rating_delta: ratingDelta,
       rating_growth_pct: ratingGrowthPct,
       daily_rating_velocity: dailyRatingVelocity,
+      est_daily_ratings_from_l4: estDailyRatingsFromL4,
       chart_rank_delta: chartRankDelta,
       is_new_chart_entry: isNewChartEntry,
       search_rank_delta: searchRankDelta,
-      sparkline:
-        pts.length > 0
-          ? pts
-          : [{ date: todayIsoDate, rating_count: curRatings, chart_rank: curChart, search_rank: curSrank }],
+      sparkline: pts,
     });
   }
 
   movers.sort(
     (a, b) =>
       b.surge_score - a.surge_score ||
-      b.rating_delta - a.rating_delta ||
-      b.daily_rating_velocity - a.daily_rating_velocity
+      (b.rating_delta ?? -1) - (a.rating_delta ?? -1) ||
+      (b.daily_rating_velocity ?? -1) - (a.daily_rating_velocity ?? -1)
   );
 
   const topMovers = movers.slice(0, limit);
@@ -2088,6 +2163,7 @@ export async function getMoversAndShakersData(rawEnv, opts = {}) {
         distinct_dates: distinctDatesSet.size,
         total_snapshot_rows: snapRows.length,
         multi_point_apps: multiPointApps,
+        multi_point_valid_rating_apps: multiPointValidRatingApps,
       },
       count: topMovers.length,
       items: topMovers,
@@ -2535,23 +2611,31 @@ export async function getAppTrajectoryDetail(rawEnv, appId, opts = {}) {
         )
       : null;
 
-  const rawSnaps = (snapRes.results || []).map((s) => ({
-    date: s.snapshot_date,
-    rating_count: Number(s.rating_count || 0),
-    rating:
-      s.rating !== null && s.rating !== undefined ? Number(s.rating) : null,
-    search_rank:
-      s.best_search_rank !== null && s.best_search_rank !== undefined
-        ? Number(s.best_search_rank)
-        : null,
-    chart_rank:
-      s.chart_rank !== null && s.chart_rank !== undefined
-        ? Number(s.chart_rank)
-        : null,
-    chart_type: s.chart_type || null,
-    captured_at: s.captured_at || null,
-    is_live_head: false,
-  }));
+  const rawSnaps = (snapRes.results || []).map((s) => {
+    const parsedRating =
+      s.rating !== null && s.rating !== undefined ? Number(s.rating) : null;
+    const rawRc =
+      s.rating_count !== null && s.rating_count !== undefined
+        ? Number(s.rating_count)
+        : null;
+    return {
+      date: s.snapshot_date,
+      rating_count:
+        rawRc === null || (rawRc === 0 && parsedRating === null) ? null : rawRc,
+      rating: parsedRating,
+      search_rank:
+        s.best_search_rank !== null && s.best_search_rank !== undefined
+          ? Number(s.best_search_rank)
+          : null,
+      chart_rank:
+        s.chart_rank !== null && s.chart_rank !== undefined
+          ? Number(s.chart_rank)
+          : null,
+      chart_type: s.chart_type || null,
+      captured_at: s.captured_at || null,
+      is_live_head: false,
+    };
+  });
 
   const curRatings = Number(appRow.rating_count || 0);
   const curChart =
@@ -3725,8 +3809,28 @@ export async function getWorkerHealthData(rawEnv, country = "US") {
       const r2Anom = await readR2Snapshot(env, `anomalies_${cc}`);
       activeAnomalies = Number(r2Anom?.items?.length || 0);
     }
+    const r2StatsMeta = await readR2SnapshotWithMeta(env, `stats_${cc}`);
+    const r2MovMeta = await readR2SnapshotWithMeta(env, `movers_30_${cc}`);
+    const d1Done = Number(probe?.done_tracks || 0);
+    const d1Asa = Number(probe?.official_asa_tracks || 0);
+    const servedDone =
+      r2StatsMeta?.data?.task_stages?.DONE !== undefined
+        ? Number(r2StatsMeta.data.task_stages.DONE)
+        : d1Done;
+    const servedAsa =
+      r2StatsMeta?.data?.tracks_with_official_asa !== undefined
+        ? Number(r2StatsMeta.data.tracks_with_official_asa)
+        : d1Asa;
+    const servedSnapDates =
+      r2MovMeta?.data?.telemetry?.distinct_dates !== undefined
+        ? Number(r2MovMeta.data.telemetry.distinct_dates)
+        : Number(probe?.snapshot_dates || 0);
+    const inSync = d1Done === servedDone && d1Asa === servedAsa;
+
     return {
       ok: true,
+      data_source: r2StatsMeta?.data ? "r2_snapshot+d1" : "d1_live",
+      generated_at: r2StatsMeta?.generated_at || new Date().toISOString(),
       security: {
         write_auth_mode: "fail_closed_bearer",
         admin_token_configured: tokenConfigured,
@@ -3738,12 +3842,26 @@ export async function getWorkerHealthData(rawEnv, country = "US") {
         r2_binding_name: env.__r2_binding_name,
       },
       r2_zero_read_snapshot_warm: r2SnapWarm,
+      served_counts: {
+        done_tracks: servedDone,
+        official_asa_tracks: servedAsa,
+        l5_iap_apps: Number(probe?.l5_iap_apps || 0),
+        snapshot_dates: servedSnapDates,
+        active_anomalies: activeAnomalies,
+      },
       d1_probe: {
-        done_tracks: Number(probe?.done_tracks || 0),
-        official_asa_tracks: Number(probe?.official_asa_tracks || 0),
+        done_tracks: d1Done,
+        official_asa_tracks: d1Asa,
         l5_iap_apps: Number(probe?.l5_iap_apps || 0),
         snapshot_dates: Number(probe?.snapshot_dates || 0),
         active_anomalies: activeAnomalies,
+      },
+      sync_status: {
+        in_sync: inSync,
+        r2_snapshot_generated_at: r2StatsMeta?.generated_at || null,
+        note: inSync
+          ? "R2 边缘快照与远端 D1 口径完全一致"
+          : "R2 边缘快照包含最新本地巡航增量；远端 D1 将在下次定时 CDC 同步时自动追平",
       },
     };
   } catch (err) {

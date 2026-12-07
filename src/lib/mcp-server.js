@@ -301,6 +301,8 @@ async function callMcpTool(name, args = {}, env) {
             grade: it.replicability.grade,
             score: it.replicability.score,
             verdict: it.replicability.verdict_label,
+            priority_disclaimer: it.replicability.priority_disclaimer,
+            research_scorecard: it.replicability.research_scorecard,
             dominant_engine: it.replicability.dominant_engine,
             trap_warnings: it.replicability.trap_warnings,
           }

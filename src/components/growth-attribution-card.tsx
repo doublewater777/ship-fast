@@ -26,12 +26,12 @@ export function ReplicabilityBadge({
     g === "S" || g === "A" ? "emerald" : g === "B" ? "amber" : "rose";
   const shortText =
     g === "S"
-      ? "🟢 S级必跟"
+      ? "🟢 S级 · P0优先调研"
       : g === "A"
-        ? "🟢 A级可跟"
+        ? "🟢 A级 · P1推荐调研"
         : g === "B"
-          ? "🟡 B级带预算跟"
-          : "🔴 D级避坑禁跟";
+          ? "🟡 B级 · P2需验证"
+          : "🔴 D级 · 暂缓/高风险";
 
   const mix = Array.isArray(replicability.channel_mix)
     ? replicability.channel_mix
@@ -40,37 +40,42 @@ export function ReplicabilityBadge({
     ? replicability.trap_warnings
     : [];
 
+  const sc = replicability.research_scorecard || null;
   return (
     <MetricAuditTooltip
       audit={{
-        title: `可复制性评级 ${g} 级（${replicability.score ?? "—"}/100）`,
+        title: `研究优先级 ${g} 级（${replicability.score ?? "—"}/100 · 非成功概率）`,
         tier: "ai",
-        confidence: "medium",
+        confidence: sc && sc.evidence_confidence >= 65 ? "high" : sc && sc.evidence_confidence >= 40 ? "medium" : "low",
         confidenceReason:
-          "由公开规则引擎根据 Top-5 标题词根命中、上架年限、同厂牌应用数、高周付付费墙与评论社媒提及加权得出。",
+          "评分代表「研究优先级」，已拆分为市场盘子、进入可行性、获客匹配、付费验证、净利安全与证据确信度 6 维，防止小盘子与大盘子混为一谈。",
         source: "Apple L2/L3/L4/L5 实测元数据 → src/lib/growth-attribution.js",
         formula:
-          "50 + ASO×0.42 + 老品×0.36 + 病毒×0.12 + 买量×0.05 − 品牌×0.55 + 痛点/语系/变现加减分 − 硬排雷扣分",
+          "优先级分 = 市场规模(26%) + 进入可行性(28%) + 获客匹配(20%) + 付费验证(16%) + 净利安全(10%) − 硬排雷扣分（S级额外要求市场规模≥48）",
         inputs: [
+          ...(sc
+            ? [
+                {
+                  label: "市场规模 / 进入可行 / 获客匹配",
+                  value: `${sc.market_size} / ${sc.entry_feasibility} / ${sc.acquisition_fit}`,
+                },
+                {
+                  label: "付费验证 / 净利安全 / 证据确信",
+                  value: `${sc.monetization} / ${sc.profitability} / ${sc.evidence_confidence}`,
+                },
+              ]
+            : []),
           {
             label: "五维起量配比",
             value: mix.map((m: any) => `${m.shortLabel}${m.pct}%`).join(" · ") || "—",
           },
           {
-            label: "可截胡 / 已变现竞品",
-            value: `${replicability.snipeable_competitors ?? 0} 款 / ${replicability.monetized_competitors ?? 0} 款`,
-          },
-          {
-            label: "评论社媒 / 广告线索",
-            value: `${replicability.social_mention_count ?? 0} 社媒 · ${replicability.ad_mention_count ?? 0} 广告`,
-          },
-          {
             label: "硬排雷检验",
-            value: traps.length > 0 ? `触发 ${traps.length} 项警告` : "通过",
+            value: traps.length > 0 ? `触发 ${traps.length} 项提示` : "通过",
           },
         ],
         caveat:
-          "非 Apple 后台渠道流量报表；若竞品重度依赖站外 Web-to-App 投流且不在评论留痕，买量占比可能偏低。",
+          "评级仅表示调研先后顺序，不构成开发成功承诺；证据确信度偏低时请优先核对竞品真实商店页与 L5 定价。",
         howItWorksHash: "replicability",
       }}
     >
@@ -139,9 +144,37 @@ export function TrackReplicabilityBanner({
             ) : null}
           </div>
           <span className="font-mono text-xs font-semibold tabular-nums">
-            AI 可复制性指数 {replicability.score}/100
+            研究优先级指数 {replicability.score}/100（非成功概率）
           </span>
         </div>
+
+        {/* 6-Axis Independent Research Scorecard */}
+        {replicability.research_scorecard ? (
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+            {[
+              { key: "market_size", label: "市场规模" },
+              { key: "entry_feasibility", label: "进入可行" },
+              { key: "acquisition_fit", label: "获客匹配" },
+              { key: "monetization", label: "付费验证" },
+              { key: "profitability", label: "净利安全" },
+              { key: "evidence_confidence", label: "证据确信" },
+            ].map((dim) => {
+              const val = Number(replicability.research_scorecard[dim.key] ?? 0);
+              return (
+                <div
+                  key={dim.key}
+                  className="rounded-md border border-border/60 bg-background/75 px-2.5 py-1.5"
+                >
+                  <div className="text-[10px] text-muted-foreground">{dim.label}</div>
+                  <div className="mt-0.5 font-mono text-xs font-bold tabular-nums text-foreground">
+                    {val}
+                    <span className="text-[10px] font-normal text-muted-foreground">/100</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
 
         {/* 5-Engine Proportional Channel Mix Bar */}
         {mix.length > 0 ? (

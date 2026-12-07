@@ -6,6 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
 
+import { analyzeTrackReplicability } from "../src/lib/growth-attribution.js";
+import { estimateAppRevenue } from "../src/lib/revenue-estimator.js";
 import worker from "../cloudflare/worker.js";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
@@ -590,6 +592,140 @@ test("Cloudflare Worker + D1 + R2 + Glisse Static Assets end-to-end verification
     assert.equal(spaResp.status, 200);
     const spaHtml = await spaResp.text();
     assert(spaHtml.includes("Liquid Glass"));
+    // 10. Hard Data-Integrity & Model Regression Tests (P0 + P1 audit findings)
+    // P0-1: Missing rating_count MUST NOT coerce to 0; without 2 valid rating dates, daily_rating_velocity MUST be null!
+    sqlite.exec(`DELETE FROM app_snapshots WHERE app_id = '${comp0.app_id}' AND country = 'US'`);
+    const dayBefore = new Date(Date.now() - 3 * 86400 * 1000).toISOString().slice(0, 10);
+    const dayToday = new Date().toISOString().slice(0, 10);
+    sqlite.prepare(
+      `INSERT OR REPLACE INTO app_snapshots (app_id, country, snapshot_date, rating_count, rating, chart_rank, chart_type, captured_at)
+       VALUES (?, 'US', ?, 1078, 4.7, 50, 'Utilities:topfreeapplications', ?)`
+    ).run(String(comp0.app_id), dayBefore, new Date().toISOString());
+    sqlite.prepare(
+      `INSERT OR REPLACE INTO app_snapshots (app_id, country, snapshot_date, rating_count, rating, chart_rank, chart_type, captured_at)
+       VALUES (?, 'US', ?, NULL, NULL, 20, 'Utilities:topfreeapplications', ?)`
+    ).run(String(comp0.app_id), dayToday, new Date().toISOString());
+
+    const strictMovResp = await worker.fetch(
+      new Request("http://edge.local/api/movers?days=30&limit=80"),
+      env,
+      {}
+    );
+    const strictMovJson = await strictMovResp.json();
+    const checkedMover = strictMovJson.items.find((it) => String(it.app_id) === String(comp0.app_id));
+    if (checkedMover) {
+      const todayPt = checkedMover.sparkline.find((p) => p.date === dayToday);
+      assert.equal(todayPt?.rating_count, null, "Missing rating_count MUST stay null, never coerced to 0");
+      assert.equal(checkedMover.rating_delta, null, "Without 2 valid rating dates, rating_delta MUST be null");
+      assert.equal(checkedMover.daily_rating_velocity, null, "Without 2 valid rating dates, daily_rating_velocity MUST be null");
+      assert(!checkedMover.alerts.includes("rating_surge"), "rating_surge MUST NOT fire without 2 valid rating dates");
+    }
+    if (strictMovJson.telemetry.multi_point_apps === 0) {
+      for (const m of strictMovJson.items) {
+        assert.equal(m.has_multi_snapshot, false, "has_multi_snapshot must match telemetry.multi_point_apps");
+      }
+    }
+
+    // P0-2: One-time / lifetime IAP MUST NEVER be counted as recurring subscription MRR
+    const oneTimeEst = estimateAppRevenue({
+      name: "Time Card Calculator App",
+      rating_count: 45,
+      age_days: 300,
+      download_price: 0,
+      has_iap_badge: 1,
+      iap_tiers: [
+        {
+          title: "Pro: Shift Timer & History",
+          price: "$6.99",
+          is_subscription: false,
+          price_num: 6.99,
+          period: "lifetime",
+        },
+      ],
+    });
+    assert.equal(oneTimeEst.has_subscription, false, "Lifetime IAP must have has_subscription=false");
+    assert.equal(oneTimeEst.revenue_model_type, "one_time_iap");
+    assert.equal(oneTimeEst.subscription_mrr_mid, 0, "Lifetime IAP must contribute $0 to subscription_mrr_mid");
+    assert(oneTimeEst.onetime_monthly_revenue_mid > 0, "Lifetime IAP should be tracked in onetime_monthly_revenue_mid");
+
+    // P0-3: Weekly + Yearly subscription must use per-period cohort model, NOT pick weekly $21.61 as median!
+    const cohortEst = estimateAppRevenue({
+      name: "Hours Tracker: Time Calculator",
+      rating_count: 85527,
+      age_days: 2000,
+      download_price: 0,
+      has_iap_badge: 1,
+      est_monthly_written_reviews: 50,
+      iap_tiers: [
+        { title: "Premium Weekly", price: "$4.99", is_subscription: true, price_num: 4.99, period: "P1W" },
+        { title: "Premium Yearly", price: "$29.99", is_subscription: true, price_num: 29.99, period: "P1Y" },
+      ],
+    });
+    assert.equal(cohortEst.has_subscription, true);
+    assert(
+      cohortEst.effective_monthly_price_usd < 10,
+      `Expected weighted cohort monthly price <$10, got $${cohortEst.effective_monthly_price_usd}`
+    );
+    assert.equal(cohortEst.cohort_breakdown.length, 2, "Expected separate weekly + annual cohorts");
+
+    // P1-1: 6-axis research_scorecard must separate micro-niches from large markets and ban '闭眼必跟'
+    const bigTrack = analyzeTrackReplicability(
+      {
+        keyword: "time card calculator",
+        pain_target_count: 3,
+        top5_missing_locale_avg: 3.0,
+        clone_stampede_count: 1,
+        cost_profile: "on_device",
+        market_estimate: { mrr_mid: 40000, subscription_mrr_mid: 38000 },
+      },
+      [
+        {
+          app_id: "1",
+          name: "Time Card Calculator",
+          rating: 4.3,
+          rating_count: 2000,
+          age_days: 1500,
+          days_since_update: 250,
+          has_iap_badge: true,
+          revenue_estimate: { has_subscription: true, price_source: "iap_tiers", mrr_mid: 15000 },
+        },
+      ]
+    );
+    const tinyTrack = analyzeTrackReplicability(
+      {
+        keyword: "simple stretch timer",
+        pain_target_count: 3,
+        top5_missing_locale_avg: 3.0,
+        clone_stampede_count: 1,
+        cost_profile: "on_device",
+        market_estimate: { mrr_mid: 250, subscription_mrr_mid: 200 },
+      },
+      [
+        {
+          app_id: "2",
+          name: "Simple Stretch Timer",
+          rating: 4.3,
+          rating_count: 200,
+          age_days: 1500,
+          days_since_update: 250,
+          has_iap_badge: true,
+          revenue_estimate: { has_subscription: true, price_source: "iap_tiers", mrr_mid: 120 },
+        },
+      ]
+    );
+    assert(bigTrack.research_scorecard && typeof bigTrack.research_scorecard.market_size === "number");
+    assert(
+      bigTrack.research_scorecard.market_size > tinyTrack.research_scorecard.market_size + 30,
+      "Market Size axis must strongly separate $40k/mo track from $250/mo micro-niche"
+    );
+    assert.notEqual(tinyTrack.grade, "S", "Micro-niche ($250/mo) must NOT receive S (P0 Priority) grade");
+    assert(!String(bigTrack.verdict_label).includes("闭眼必跟"), "Must never output '闭眼必跟' hype wording");
+
+    // P1-2: Health & Stats must report consistent r2_bound & generated_at
+    const parityStats = await (await worker.fetch(new Request("http://edge.local/api/stats"), env, {})).json();
+    const parityHealth = await (await worker.fetch(new Request("http://edge.local/api/health"), env, {})).json();
+    assert.equal(parityStats.binding_info.r2_bound, parityHealth.bindings.r2_bound, "Stats and Health r2_bound must match");
+    assert(parityStats.generated_at && parityHealth.generated_at, "Both Stats and Health must expose generated_at");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
