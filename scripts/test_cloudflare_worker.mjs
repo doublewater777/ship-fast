@@ -426,6 +426,85 @@ test("Cloudflare Worker + D1 + R2 + Glisse Static Assets end-to-end verification
     const saJson = await saResp.json();
     assert(saJson.items.every((it) => it.replicability.grade === "S" || it.replicability.grade === "A"), "Expected SA filter to return only S/A tracks");
 
+    // 7g. Test Apple Ads Official Search Popularity (ES256 PKCS#8 + SEC1 JWS & Official DB Ingestion)
+    const nodeCrypto = await import("node:crypto");
+    const {
+      createAsaClientSecretJwt,
+      syncOfficialAsaPopularityToD1,
+    } = await import("../src/lib/asa-client.js");
+    const { privateKey: kpPriv, publicKey: kpPub } = nodeCrypto.generateKeyPairSync("ec", {
+      namedCurve: "prime256v1",
+    });
+    const pkcs8Out = kpPriv.export({ type: "pkcs8", format: "pem" });
+    const sec1Out = kpPriv.export({ type: "sec1", format: "pem" });
+
+    for (const keyText of [pkcs8Out, sec1Out]) {
+      const signed = await createAsaClientSecretJwt({
+        clientId: "demo-client-01",
+        teamId: "demo-team-01",
+        keyId: "demo-kid-01",
+        privateKeyPem: keyText,
+      });
+      const [hB64, pB64, sB64] = signed.split(".");
+      assert(hB64 && pB64 && sB64, "Expected valid 3-segment ES256 JWS");
+      const okSig = nodeCrypto.verify(
+        "sha256",
+        Buffer.from(`${hB64}.${pB64}`),
+        { key: kpPub, dsaEncoding: "ieee-p1363" },
+        Buffer.from(sB64, "base64url")
+      );
+      assert.equal(okSig, true, "Expected IEEE P1363 ES256 signature verification to pass");
+    }
+
+    const mockFetch = async (reqUrl) => {
+      const u = String(reqUrl);
+      if (u.includes("/oauth2/token")) {
+        return new Response(JSON.stringify({ access_token: "stub-ok" }), { status: 200 });
+      }
+      if (u.includes("/v1/acls")) {
+        return new Response(JSON.stringify({ data: [{ adAccountId: 40669820 }] }), { status: 200 });
+      }
+      if (u.includes("/search-term-popularity/query")) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                searchTerm: arenaKeyword,
+                searchPopularity1to100: 64,
+                searchPopularityInGenre: 71,
+                rankInGenre: 118,
+                searchPopularity1to5: 4,
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    };
+
+    const asaSyncOut = await syncOfficialAsaPopularityToD1(
+      env,
+      {
+        clientId: "demo-client-01",
+        teamId: "demo-team-01",
+        keyId: "demo-kid-01",
+        privateKeyPem: sec1Out,
+      },
+      { country: "US", genres: ["PRODUCTIVITY_UTILITIES"], fetchSuggestionsForSeeds: false, fetchImpl: mockFetch }
+    );
+    assert.equal(asaSyncOut.ad_account_id, "40669820");
+    assert(asaSyncOut.matched_keyword_tasks >= 1, "Expected >=1 keyword_task updated with official ASA score");
+
+    const asaSortedResp = await worker.fetch(
+      new Request("http://edge.local/api/opportunities?sort=asa_desc"),
+      env,
+      {}
+    );
+    const asaSortedJson = await asaSortedResp.json();
+    assert.equal(asaSortedJson.items[0].keyword, arenaKeyword);
+    assert.equal(asaSortedJson.items[0].asa_popularity, 64);
+
     // 8. Test Static Assets SPA fallback
     const spaResp = await worker.fetch(new Request("http://edge.local/"), env, {});
     assert.equal(spaResp.status, 200);

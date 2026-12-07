@@ -9,6 +9,10 @@
  */
 
 import {
+  ASA_CONSUMER_GENRES,
+  syncOfficialAsaPopularityToD1,
+} from "./asa-client.js";
+import {
   analyzeCompetitorGrowth,
   analyzeTrackReplicability,
 } from "./growth-attribution.js";
@@ -117,7 +121,7 @@ export function buildCursorContextMarkdown(task, competitors, painQuotes) {
     "",
     "## 1. 机会雷达选品快照（四大信号诊断）",
     `- **命中机会信号**：**${sigSummary}**`,
-    `- **目标核心词**：\`${kw}\`（源种子词：\`${task.source_seed || kw}\`，层级：\`depth=${task.depth || 0}\`）`,
+    `- **目标核心词**：\`${kw}\`（源种子词：\`${task.source_seed || kw}\`，层级：\`depth=${task.depth || 0}\`${task.asa_popularity ? ` · **🍏 Apple Ads 官方搜索热度 SP ${task.asa_popularity}/100**` : ""}）`,
     `- **App Store 分类**：${cat}（Genre ID: \`${task.genre_id}\`）`,
     `- **独立开发者胜率分**：**${score} / 100** （真实需求 \`${bd.demand_25 ?? 0}/25\` · 老品痛点 \`${bd.pain_gap_30 ?? 0}/30\` · 长尾与语系套利 \`${bd.competition_arbitrage_25 ?? 0}/25\` · 交付安全 \`${bd.execution_safety_20 ?? 0}/20\`）`,
     `- **前 20 名评分数中位数**：\`${task.median_rating_count || 0}\`${parentSuffix}`,
@@ -223,15 +227,30 @@ let _schemaReady = false;
 export async function ensureD1Schema(env) {
   if (_schemaReady || !env?.DB) return;
   try {
-    await env.DB.prepare("SELECT 1 FROM keyword_tasks LIMIT 1").first();
+    await env.DB.prepare("SELECT asa_popularity FROM keyword_tasks LIMIT 1").first();
     _schemaReady = true;
   } catch (err) {
     const msg = String(err?.message || err || "");
+    if (msg.includes("no such column")) {
+      await env.DB.batch([
+        env.DB.prepare("ALTER TABLE keyword_tasks ADD COLUMN asa_popularity INTEGER"),
+        env.DB.prepare("ALTER TABLE keyword_tasks ADD COLUMN asa_popularity_in_genre INTEGER"),
+        env.DB.prepare("ALTER TABLE keyword_tasks ADD COLUMN asa_rank_in_genre INTEGER"),
+        env.DB.prepare("ALTER TABLE keyword_tasks ADD COLUMN asa_genre TEXT"),
+        env.DB.prepare("ALTER TABLE keyword_tasks ADD COLUMN asa_popularity_source TEXT"),
+        env.DB.prepare("ALTER TABLE keyword_tasks ADD COLUMN asa_fetched_at TEXT"),
+        env.DB.prepare("ALTER TABLE keyword_hints ADD COLUMN asa_popularity INTEGER"),
+        env.DB.prepare("CREATE TABLE IF NOT EXISTS asa_search_terms (country TEXT NOT NULL, genre TEXT NOT NULL, search_term TEXT NOT NULL, popularity_1_100 INTEGER NOT NULL, popularity_in_genre INTEGER, rank_in_genre INTEGER, popularity_1_5 INTEGER, period_start TEXT, raw_json TEXT, captured_at TEXT NOT NULL, PRIMARY KEY (country, genre, search_term))"),
+      ]);
+      _schemaReady = true;
+      return;
+    }
     if (!msg.includes("no such table")) throw err;
     await env.DB.batch([
       env.DB.prepare("CREATE TABLE IF NOT EXISTS scan_runs (run_id INTEGER PRIMARY KEY AUTOINCREMENT, country TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT, status TEXT NOT NULL DEFAULT 'RUNNING', notes TEXT)"),
-      env.DB.prepare("CREATE TABLE IF NOT EXISTS keyword_tasks (keyword TEXT NOT NULL, country TEXT NOT NULL, seed_order INTEGER NOT NULL DEFAULT 999, source_seed TEXT NOT NULL, category TEXT NOT NULL, genre_id INTEGER NOT NULL, intent_type TEXT DEFAULT 'tracker_log', cost_profile TEXT DEFAULT 'on_device', depth INTEGER NOT NULL DEFAULT 0, hint_rank INTEGER, stage TEXT NOT NULL DEFAULT 'PENDING', attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, ranking_source TEXT, result_count INTEGER DEFAULT 0, median_rating_count INTEGER DEFAULT 0, parent_median_ratings INTEGER, niche_gap_ratio REAL, clone_stampede_count INTEGER DEFAULT 0, is_vibe_coding_crowded INTEGER DEFAULT 0, rising_star_count INTEGER DEFAULT 0, pain_target_count INTEGER DEFAULT 0, top5_missing_locale_avg REAL DEFAULT 0.0, max_monthly_reviews REAL DEFAULT 0.0, signal_types_json TEXT DEFAULT '[]', opportunity_score REAL DEFAULT 0.0, score_breakdown_json TEXT, has_raw_hints INTEGER DEFAULT 0, has_raw_search INTEGER DEFAULT 0, r2_hints_key TEXT, r2_search_key TEXT, updated_at TEXT NOT NULL, completed_at TEXT, PRIMARY KEY (keyword, country))"),
-      env.DB.prepare("CREATE TABLE IF NOT EXISTS keyword_hints (keyword TEXT NOT NULL, country TEXT NOT NULL, rank INTEGER NOT NULL, hint_term TEXT NOT NULL, priority INTEGER, is_enqueued INTEGER DEFAULT 0, raw_json TEXT, captured_at TEXT NOT NULL, PRIMARY KEY (keyword, country, rank))"),
+      env.DB.prepare("CREATE TABLE IF NOT EXISTS keyword_tasks (keyword TEXT NOT NULL, country TEXT NOT NULL, seed_order INTEGER NOT NULL DEFAULT 999, source_seed TEXT NOT NULL, category TEXT NOT NULL, genre_id INTEGER NOT NULL, intent_type TEXT DEFAULT 'tracker_log', cost_profile TEXT DEFAULT 'on_device', depth INTEGER NOT NULL DEFAULT 0, hint_rank INTEGER, stage TEXT NOT NULL DEFAULT 'PENDING', attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, ranking_source TEXT, result_count INTEGER DEFAULT 0, median_rating_count INTEGER DEFAULT 0, parent_median_ratings INTEGER, niche_gap_ratio REAL, clone_stampede_count INTEGER DEFAULT 0, is_vibe_coding_crowded INTEGER DEFAULT 0, rising_star_count INTEGER DEFAULT 0, pain_target_count INTEGER DEFAULT 0, top5_missing_locale_avg REAL DEFAULT 0.0, max_monthly_reviews REAL DEFAULT 0.0, signal_types_json TEXT DEFAULT '[]', opportunity_score REAL DEFAULT 0.0, score_breakdown_json TEXT, asa_popularity INTEGER, asa_popularity_in_genre INTEGER, asa_rank_in_genre INTEGER, asa_genre TEXT, asa_popularity_source TEXT, asa_fetched_at TEXT, has_raw_hints INTEGER DEFAULT 0, has_raw_search INTEGER DEFAULT 0, r2_hints_key TEXT, r2_search_key TEXT, updated_at TEXT NOT NULL, completed_at TEXT, PRIMARY KEY (keyword, country))"),
+      env.DB.prepare("CREATE TABLE IF NOT EXISTS keyword_hints (keyword TEXT NOT NULL, country TEXT NOT NULL, rank INTEGER NOT NULL, hint_term TEXT NOT NULL, priority INTEGER, is_enqueued INTEGER DEFAULT 0, asa_popularity INTEGER, raw_json TEXT, captured_at TEXT NOT NULL, PRIMARY KEY (keyword, country, rank))"),
+      env.DB.prepare("CREATE TABLE IF NOT EXISTS asa_search_terms (country TEXT NOT NULL, genre TEXT NOT NULL, search_term TEXT NOT NULL, popularity_1_100 INTEGER NOT NULL, popularity_in_genre INTEGER, rank_in_genre INTEGER, popularity_1_5 INTEGER, period_start TEXT, raw_json TEXT, captured_at TEXT NOT NULL, PRIMARY KEY (country, genre, search_term))"),
       env.DB.prepare("CREATE TABLE IF NOT EXISTS apps (app_id TEXT NOT NULL, country TEXT NOT NULL, bundle_id TEXT, name TEXT, censored_name TEXT, subtitle TEXT, promotional_text TEXT, artist_id INTEGER, seller_name TEXT, artist_name TEXT, artist_view_url TEXT, seller_url TEXT, support_url TEXT, privacy_policy_url TEXT, primary_genre TEXT, primary_genre_id INTEGER, genres_json TEXT, genre_ids_json TEXT, download_price REAL DEFAULT 0.0, formatted_price TEXT, currency TEXT, rating REAL, rating_count INTEGER DEFAULT 0, current_version_rating REAL, current_version_rating_count INTEGER, release_date TEXT, age_days INTEGER, last_updated TEXT, days_since_update INTEGER, version TEXT, minimum_os_version TEXT, file_size_bytes INTEGER, content_advisory_rating TEXT, advisories_json TEXT, supported_devices_json TEXT, features_json TEXT, is_game_center_enabled INTEGER, is_vpp_licensed INTEGER, artwork_palette_json TEXT, icon_url_60 TEXT, icon_url_100 TEXT, icon_url_512 TEXT, screenshot_urls_json TEXT, ipad_screenshot_urls_json TEXT, appletv_screenshot_urls_json TEXT, video_previews_json TEXT, description TEXT, release_notes TEXT, chart_summary TEXT, languages_json TEXT, language_count INTEGER DEFAULT 0, missing_tier1_locales_json TEXT, store_url TEXT, has_iap_badge INTEGER DEFAULT 0, iap_tiers_json TEXT, chart_position_json TEXT, version_history_json TEXT, privacy_types_json TEXT, rating_histogram_json TEXT, similar_apps_json TEXT, more_by_developer_json TEXT, in_app_events_json TEXT, editorial_items_json TEXT, featured_reviews_json TEXT, capabilities_json TEXT, written_reviews_last_30d INTEGER, est_monthly_written_reviews REAL, low_star_sample_count INTEGER, best_chart_rank INTEGER, best_chart_type TEXT, has_raw_lookup INTEGER DEFAULT 0, has_raw_chart INTEGER DEFAULT 0, has_raw_web INTEGER DEFAULT 0, r2_lookup_key TEXT, r2_chart_key TEXT, r2_web_key TEXT, deep_fetched_at TEXT, web_fetched_at TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (app_id, country))"),
       env.DB.prepare("CREATE TABLE IF NOT EXISTS keyword_app_rankings (keyword TEXT NOT NULL, country TEXT NOT NULL, search_rank INTEGER NOT NULL, app_id TEXT NOT NULL, ranking_source TEXT, captured_at TEXT NOT NULL, PRIMARY KEY (keyword, country, search_rank))"),
       env.DB.prepare("CREATE TABLE IF NOT EXISTS app_snapshots (app_id TEXT NOT NULL, country TEXT NOT NULL, snapshot_date TEXT NOT NULL, rating_count INTEGER DEFAULT 0, rating REAL, best_search_rank INTEGER, chart_rank INTEGER, chart_type TEXT, captured_at TEXT NOT NULL, PRIMARY KEY (app_id, country, snapshot_date))"),
@@ -280,9 +299,10 @@ export async function getStatsData(env, country = "US") {
        (SELECT COUNT(*) FROM (SELECT artist_id FROM apps WHERE country = ? AND artist_id IS NOT NULL GROUP BY artist_id HAVING COUNT(*) >= 2)) AS multi_dev_cnt,
        (SELECT COUNT(*) FROM pain_reviews WHERE country = ?) AS pain_cnt,
        (SELECT COUNT(*) FROM app_reviews WHERE country = ?) AS all_rev_cnt,
-       (SELECT COUNT(*) FROM app_relations WHERE country = ?) AS rel_cnt`
+       (SELECT COUNT(*) FROM app_relations WHERE country = ?) AS rel_cnt,
+       (SELECT COUNT(*) FROM keyword_tasks WHERE country = ? AND asa_popularity IS NOT NULL) AS asa_tracks_cnt`
   )
-    .bind(cc, cc, cc, cc, cc, cc, cc, cc)
+    .bind(cc, cc, cc, cc, cc, cc, cc, cc, cc)
     .first();
 
   const taskStages = {};
@@ -317,6 +337,7 @@ export async function getStatsData(env, country = "US") {
     stored_pain_quotes: Number(kpiRow?.pain_cnt || 0),
     stored_all_reviews: Number(kpiRow?.all_rev_cnt || 0),
     stored_app_relations: Number(kpiRow?.rel_cnt || 0),
+    tracks_with_official_asa: Number(kpiRow?.asa_tracks_cnt || 0),
     categories: catRows.results || [],
     scanner: { is_running: false, active_mode: "", last_error: null },
   };
@@ -402,6 +423,7 @@ export async function getOpportunitiesData(env, opts = {}) {
 
   const orderMap = {
     score_desc: "t.opportunity_score DESC, t.pain_target_count DESC, t.seed_order ASC, t.depth ASC",
+    asa_desc: "COALESCE(t.asa_popularity, -1) DESC, t.opportunity_score DESC",
     rising_desc: "t.rising_star_count DESC, t.max_monthly_reviews DESC, t.opportunity_score DESC",
     pain_desc: "t.pain_target_count DESC, t.opportunity_score DESC",
     demand_desc: "t.max_monthly_reviews DESC, t.median_rating_count DESC",
@@ -421,7 +443,9 @@ export async function getOpportunitiesData(env, opts = {}) {
             niche_gap_ratio, clone_stampede_count, is_vibe_coding_crowded,
             rising_star_count, pain_target_count, top5_missing_locale_avg,
             max_monthly_reviews, signal_types_json, opportunity_score,
-            score_breakdown_json, has_raw_hints, has_raw_search, updated_at
+            score_breakdown_json, asa_popularity, asa_popularity_in_genre,
+            asa_rank_in_genre, asa_genre, asa_popularity_source, asa_fetched_at,
+            has_raw_hints, has_raw_search, updated_at
      FROM keyword_tasks t
      WHERE ${where.join(" AND ")}
      ORDER BY ${orderClause}
@@ -669,7 +693,7 @@ export async function getOpportunityDetailData(env, keyword, country = "US") {
 
   const [hintsRes, rankedRes] = await Promise.all([
     env.DB.prepare(
-      `SELECT rank, hint_term, priority, is_enqueued
+      `SELECT rank, hint_term, priority, is_enqueued, asa_popularity
        FROM keyword_hints
        WHERE keyword = ? AND country = ?
        ORDER BY rank ASC`
@@ -943,6 +967,7 @@ export async function handleSyncBatch(request, env) {
       "scan_runs",
       "keyword_tasks",
       "keyword_hints",
+      "asa_search_terms",
       "apps",
       "keyword_app_rankings",
       "app_snapshots",
@@ -974,6 +999,22 @@ export async function handleSyncBatch(request, env) {
     ok: true,
     d1_rows_upserted: statements.length,
     r2_objects_written: r2Written,
+  });
+}
+
+export async function syncAsaAtEdge(env, country = "US", bodyCreds = {}) {
+  await ensureD1Schema(env);
+  const creds = {
+    clientId: bodyCreds.clientId || env.ASA_CLIENT_ID || "",
+    teamId: bodyCreds.teamId || env.ASA_TEAM_ID || "",
+    keyId: bodyCreds.keyId || env.ASA_KEY_ID || "",
+    orgId: bodyCreds.orgId || env.ASA_ORG_ID || "",
+    privateKeyPem: bodyCreds.privateKeyPem || env.ASA_PRIVATE_KEY || "",
+  };
+  return syncOfficialAsaPopularityToD1(env, creds, {
+    country,
+    genres: ASA_CONSUMER_GENRES,
+    fetchSuggestionsForSeeds: true,
   });
 }
 

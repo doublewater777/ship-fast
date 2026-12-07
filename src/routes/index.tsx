@@ -14,6 +14,7 @@ import {
   ExternalLink,
   FileSpreadsheet,
   Flame,
+  KeyRound,
   Layers,
   Loader2,
   PanelLeft,
@@ -28,6 +29,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppTrajectoryDialog } from "@/components/app-trajectory-dialog";
+import { AsaSyncDialog } from "@/components/asa-sync-dialog";
 import {
   CommandPalette,
   type TerminalViewMode,
@@ -182,6 +184,7 @@ const STAGE_ITEMS = [
 const SORT_ITEMS = [
   { value: "score_desc", label: "按 🧠 AI 胜率总分（高 → 低）" },
   { value: "replicability_desc", label: "按 🧠 AI 可跟进评分（高 → 低）" },
+  { value: "asa_desc", label: "按 🍏 Apple 官方搜索热度 SP（高 → 低）" },
   { value: "mrr_desc", label: "按 📐 估算 MRR（高 → 低）" },
   { value: "downloads_desc", label: "按 📐 估算月下载（高 → 低）" },
   { value: "rising_desc", label: "按 🍏 新秀黑马数与增速" },
@@ -326,6 +329,7 @@ function RadarHomePage() {
 
   const [theme, setTheme] = useState("auto");
 
+  const [asaModalOpen, setAsaModalOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetTab, setSheetTab] = useState("competitors");
   const [activeDetail, setActiveDetail] = useState<any>(null);
@@ -1091,6 +1095,16 @@ function RadarHomePage() {
             >
               <Command className="size-3.5" />
               快搜
+            </Button>
+
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setAsaModalOpen(true)}
+              title="接入 Apple Ads API 证书同步官方精确搜索热度 (SP 1-100)"
+            >
+              <KeyRound className="size-3.5 text-emerald-500" />
+              <span className="hidden lg:inline">🍏 Apple Ads 热度</span>
             </Button>
 
             <Button
@@ -2339,7 +2353,7 @@ function RadarHomePage() {
                                   {idx + 1}
                                 </td>
 
-                                <td className="py-2.5 px-2.5 max-w-[230px]">
+                                <td className="py-2.5 px-2.5 max-w-[250px]">
                                   <div className="flex items-center gap-1.5">
                                     {item.depth >= 1 ? (
                                       <Badge
@@ -2352,6 +2366,16 @@ function RadarHomePage() {
                                     <span className="truncate font-semibold text-foreground group-hover:text-blue-600 dark:group-hover:text-blue-400">
                                       {item.keyword}
                                     </span>
+                                    {item.asa_popularity !== null &&
+                                    item.asa_popularity !== undefined ? (
+                                      <Badge
+                                        variant="emerald"
+                                        title="🍏 100% 采自 Apple Ads 官方接口精确搜索热度 (Search Popularity 1-100)"
+                                        className="px-1.5 py-0 font-mono text-[9.5px] shrink-0"
+                                      >
+                                        🍏SP {item.asa_popularity}
+                                      </Badge>
+                                    ) : null}
                                   </div>
                                   <div className="truncate text-[10.5px] text-muted-foreground">
                                     {item.category}
@@ -2596,7 +2620,7 @@ function RadarHomePage() {
                             <CardHeader className="pb-3">
                               <div className="flex items-start justify-between gap-3">
                                 <div className="min-w-0 space-y-1">
-                                  <div className="flex items-center gap-1.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
                                     {item.depth >= 1 ? (
                                       <Badge
                                         variant="blue"
@@ -2608,6 +2632,16 @@ function RadarHomePage() {
                                     <h2 className="truncate text-[15px] font-semibold tracking-tight">
                                       {item.keyword}
                                     </h2>
+                                    {item.asa_popularity !== null &&
+                                    item.asa_popularity !== undefined ? (
+                                      <Badge
+                                        variant="emerald"
+                                        title="🍏 100% 采自 Apple Ads 官方接口精确搜索热度"
+                                        className="px-1.5 py-0 font-mono text-[10px]"
+                                      >
+                                        🍏 官方SP {item.asa_popularity}
+                                      </Badge>
+                                    ) : null}
                                   </div>
                                   <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground tabular-nums">
                                     <span>{item.category}</span>
@@ -3361,6 +3395,16 @@ function RadarHomePage() {
           if (sheetOpen && activeDetail?.keyword) {
             openDetail(activeDetail.keyword, sheetTab);
           }
+        }}
+      />
+
+      {/* Official Apple Ads (Search Popularity) Certificate Sync Modal */}
+      <AsaSyncDialog
+        open={asaModalOpen}
+        onOpenChange={setAsaModalOpen}
+        onSynced={() => {
+          fetchStats();
+          fetchOpportunities();
         }}
       />
 

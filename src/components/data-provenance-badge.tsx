@@ -130,7 +130,7 @@ export function DataProvenanceDisclosureBar({
               </span>
             </div>
             <p className="text-[11px] leading-relaxed text-muted-foreground">
-              直接采自 Apple L1 搜索联想词、L2 搜索自然排位、L3 iTunes Lookup 元数据、L4 官方榜单与真实用户评论、L5 网页端内购档位与五星分布。包含：**总评分数、当前星级、内购价目表、上架与断更天数、支持语系、同厂牌应用数、评论提及 TikTok/Reddit 原文**。
+              直接采自 Apple L1 搜索联想词、L2 搜索自然排位、L3 iTunes Lookup 元数据、L4 官方榜单与真实用户评论、L5 网页端内购档位与五星分布，以及 <strong>Apple Ads 官方精确搜索热度（Search Popularity SP 1–100）</strong>。包含：官方搜索热度 SP、总评分数、当前星级、内购价目表、上架与断更天数、支持语系、同厂牌应用数与评论原文。
             </p>
           </div>
 

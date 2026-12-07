@@ -19,6 +19,7 @@ import {
   jsonResponse,
   patrolChartsAtEdge,
   refreshSingleAppSnapshotAtEdge,
+  syncAsaAtEdge,
 } from "../src/lib/radar-service.js";
 
 export default {
@@ -131,6 +132,9 @@ export default {
           p = enrichKeywordAtEdge(env, body.keyword, country);
         } else if (mode === "snapshot_app" && body.app_id) {
           p = refreshSingleAppSnapshotAtEdge(env, String(body.app_id), country);
+        } else if (mode === "asa_popularity") {
+          const out = await syncAsaAtEdge(env, country, body.asa_credentials || {});
+          return jsonResponse({ started: true, is_running: false, result: out });
         } else if (mode === "snapshots") {
           p = captureSnapshotsAtEdge(env, country, 800);
         } else {

@@ -7,6 +7,7 @@ import {
   jsonResponse,
   patrolChartsAtEdge,
   refreshSingleAppSnapshotAtEdge,
+  syncAsaAtEdge,
 } from "../../lib/radar-service.js";
 
 export const Route = createFileRoute("/api/scan/trigger")({
@@ -52,6 +53,16 @@ export const Route = createFileRoute("/api/scan/trigger")({
             is_running: false,
             result: out,
             message: `📈 已实时刷新 id${out.app_id} 今日快照${out.version_count > 0 ? `并提取 ${out.version_count} 个历史发版节点` : ""}`,
+          });
+        }
+
+        if (mode === "asa_popularity") {
+          const out = await syncAsaAtEdge(env, country, body.asa_credentials || {});
+          return jsonResponse({
+            started: true,
+            is_running: false,
+            result: out,
+            message: `🍏 已同步 Apple Ads 官方精确搜索热度：归档 ${out.official_terms_archived} 个官方热词，命中当前库内 ${out.matched_keyword_tasks} 条赛道与 ${out.matched_keyword_hints} 条联想词！`,
           });
         }
 

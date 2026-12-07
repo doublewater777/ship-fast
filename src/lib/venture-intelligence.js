@@ -368,6 +368,7 @@ export function buildOpportunitiesCsv(items = []) {
   const headers = [
     "Rank",
     "Official_Keyword",
+    "Official_ASA_Search_Popularity_1to100",
     "Official_Category",
     "Official_Depth",
     "AI_Win_Score",
@@ -403,6 +404,7 @@ export function buildOpportunitiesCsv(items = []) {
     return [
       idx + 1,
       it.keyword,
+      it.asa_popularity ?? "",
       it.category,
       it.depth || 0,
       Number(it.opportunity_score || 0).toFixed(1),

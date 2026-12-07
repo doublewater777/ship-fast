@@ -468,13 +468,23 @@ function OpportunityDetailPage() {
               <CardContent className="p-5 space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="space-y-1.5">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       {detail.depth >= 1 ? (
                         <Badge variant="blue">长尾套利子词</Badge>
                       ) : null}
                       <h1 className="text-2xl font-bold tracking-tight">
                         {detail.keyword}
                       </h1>
+                      {detail.asa_popularity !== null &&
+                      detail.asa_popularity !== undefined ? (
+                        <Badge
+                          variant="emerald"
+                          title={`100% 采自 Apple Ads 官方接口 (${detail.asa_popularity_source || "apple_ads"}) · 品类 ${detail.asa_genre || "-"} 排名 #${detail.asa_rank_in_genre || "-"}`}
+                          className="font-mono text-xs"
+                        >
+                          🍏 Apple Ads 官方热度 SP {detail.asa_popularity}/100
+                        </Badge>
+                      ) : null}
                     </div>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground tabular-nums">
                       <ProvenanceBadge tier="official" />
@@ -582,13 +592,19 @@ function OpportunityDetailPage() {
 
                 {(detail.search_hints || []).length > 0 ? (
                   <div className="space-y-1.5 pt-1">
-                    <div className="text-xs font-medium text-muted-foreground">
-                      L1 Apple 搜索框下拉真实意图词（{detail.search_hints.length} 条）
+                    <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                      <ProvenanceBadge tier="official" />
+                      <span>L1 Apple 搜索框下拉真实意图词（{detail.search_hints.length} 条）</span>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {detail.search_hints.map((h: any) => (
                         <Badge key={h.rank} variant="secondary">
                           #{h.rank} {h.hint_term}
+                          {h.asa_popularity ? (
+                            <span className="ml-1 font-mono text-emerald-600 dark:text-emerald-400">
+                              · 🍏SP {h.asa_popularity}
+                            </span>
+                          ) : null}
                         </Badge>
                       ))}
                     </div>

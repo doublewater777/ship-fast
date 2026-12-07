@@ -45,6 +45,8 @@ KT_COLS = [
     "is_vibe_coding_crowded", "rising_star_count", "pain_target_count",
     "top5_missing_locale_avg", "max_monthly_reviews", "signal_types_json",
     "opportunity_score", "score_breakdown_json",
+    "asa_popularity", "asa_popularity_in_genre", "asa_rank_in_genre",
+    "asa_genre", "asa_popularity_source", "asa_fetched_at",
     "has_raw_hints", "has_raw_search", "r2_hints_key", "r2_search_key",
     "updated_at", "completed_at",
 ]
