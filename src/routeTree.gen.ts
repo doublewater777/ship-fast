@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as ApiAcquisitionsRouteImport } from './routes/api/acquisitions'
 import { Route as ApiAppHistoryRouteImport } from './routes/api/app-history'
 import { Route as ApiEmpiresRouteImport } from './routes/api/empires'
+import { Route as ApiHealthRouteImport } from './routes/api/health'
 import { Route as ApiMoversRouteImport } from './routes/api/movers'
 import { Route as ApiOpportunitiesRouteImport } from './routes/api/opportunities'
 import { Route as ApiOpportunityRouteImport } from './routes/api/opportunity'
@@ -41,6 +42,11 @@ const ApiAppHistoryRoute = ApiAppHistoryRouteImport.update({
 const ApiEmpiresRoute = ApiEmpiresRouteImport.update({
   id: '/api/empires',
   path: '/api/empires',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiHealthRoute = ApiHealthRouteImport.update({
+  id: '/api/health',
+  path: '/api/health',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiMoversRoute = ApiMoversRouteImport.update({
@@ -94,6 +100,7 @@ export interface FileRoutesByFullPath {
   '/api/acquisitions': typeof ApiAcquisitionsRoute
   '/api/app-history': typeof ApiAppHistoryRoute
   '/api/empires': typeof ApiEmpiresRoute
+  '/api/health': typeof ApiHealthRoute
   '/api/movers': typeof ApiMoversRoute
   '/api/opportunities': typeof ApiOpportunitiesRoute
   '/api/opportunity': typeof ApiOpportunityRoute
@@ -109,6 +116,7 @@ export interface FileRoutesByTo {
   '/api/acquisitions': typeof ApiAcquisitionsRoute
   '/api/app-history': typeof ApiAppHistoryRoute
   '/api/empires': typeof ApiEmpiresRoute
+  '/api/health': typeof ApiHealthRoute
   '/api/movers': typeof ApiMoversRoute
   '/api/opportunities': typeof ApiOpportunitiesRoute
   '/api/opportunity': typeof ApiOpportunityRoute
@@ -125,6 +133,7 @@ export interface FileRoutesById {
   '/api/acquisitions': typeof ApiAcquisitionsRoute
   '/api/app-history': typeof ApiAppHistoryRoute
   '/api/empires': typeof ApiEmpiresRoute
+  '/api/health': typeof ApiHealthRoute
   '/api/movers': typeof ApiMoversRoute
   '/api/opportunities': typeof ApiOpportunitiesRoute
   '/api/opportunity': typeof ApiOpportunityRoute
@@ -142,6 +151,7 @@ export interface FileRouteTypes {
     | '/api/acquisitions'
     | '/api/app-history'
     | '/api/empires'
+    | '/api/health'
     | '/api/movers'
     | '/api/opportunities'
     | '/api/opportunity'
@@ -157,6 +167,7 @@ export interface FileRouteTypes {
     | '/api/acquisitions'
     | '/api/app-history'
     | '/api/empires'
+    | '/api/health'
     | '/api/movers'
     | '/api/opportunities'
     | '/api/opportunity'
@@ -172,6 +183,7 @@ export interface FileRouteTypes {
     | '/api/acquisitions'
     | '/api/app-history'
     | '/api/empires'
+    | '/api/health'
     | '/api/movers'
     | '/api/opportunities'
     | '/api/opportunity'
@@ -188,6 +200,7 @@ export interface RootRouteChildren {
   ApiAcquisitionsRoute: typeof ApiAcquisitionsRoute
   ApiAppHistoryRoute: typeof ApiAppHistoryRoute
   ApiEmpiresRoute: typeof ApiEmpiresRoute
+  ApiHealthRoute: typeof ApiHealthRoute
   ApiMoversRoute: typeof ApiMoversRoute
   ApiOpportunitiesRoute: typeof ApiOpportunitiesRoute
   ApiOpportunityRoute: typeof ApiOpportunityRoute
@@ -227,6 +240,13 @@ declare module '@tanstack/react-router' {
       path: '/api/empires'
       fullPath: '/api/empires'
       preLoaderRoute: typeof ApiEmpiresRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/health': {
+      id: '/api/health'
+      path: '/api/health'
+      fullPath: '/api/health'
+      preLoaderRoute: typeof ApiHealthRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/movers': {
@@ -300,6 +320,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAcquisitionsRoute: ApiAcquisitionsRoute,
   ApiAppHistoryRoute: ApiAppHistoryRoute,
   ApiEmpiresRoute: ApiEmpiresRoute,
+  ApiHealthRoute: ApiHealthRoute,
   ApiMoversRoute: ApiMoversRoute,
   ApiOpportunitiesRoute: ApiOpportunitiesRoute,
   ApiOpportunityRoute: ApiOpportunityRoute,

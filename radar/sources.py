@@ -268,7 +268,7 @@ def get_amp_bearer_token(force_refresh: bool = False) -> Optional[str]:
         )
 
         fetched = 0
-        while queue and fetched < 45:
+        while queue and fetched < 180:
             js_url = queue.pop(0)
             fetched += 1
             try:
@@ -283,9 +283,11 @@ def get_amp_bearer_token(force_refresh: bool = False) -> Optional[str]:
                     _CACHED_AMP_TOKEN_TS = time.monotonic()
                     return _CACHED_AMP_TOKEN
             for sub in re.findall(
-                r'["\']((?:/|\.{1,2}/|assets/)?[A-Za-z0-9_~./-]+\.js)["\']', js_txt
+                r'["\']([^"\'\s()<>]{2,140}\.js)["\']', js_txt
             ):
-                if sub.startswith("/"):
+                if sub.startswith(("http://", "https://")):
+                    sub_u = sub
+                elif sub.startswith("/"):
                     sub_u = f"https://apps.apple.com{sub}"
                 elif sub.startswith("assets/"):
                     sub_u = f"https://apps.apple.com/{sub}"
@@ -295,7 +297,7 @@ def get_amp_bearer_token(force_refresh: bool = False) -> Optional[str]:
                     visited.add(sub_u)
                     if any(
                         k in sub_u.lower()
-                        for k in ("config", "env", "token", "api", "media", "amp", "index")
+                        for k in ("config", "env", "token", "api", "media", "amp", "index", "store", "client")
                     ):
                         queue.insert(0, sub_u)
                     else:
@@ -1329,38 +1331,230 @@ def _parse_ssr_product_page(
     }
 
 
+def _parse_mzstore_product_dv(
+    aid: str, page_url: str, payload: Dict[str, Any], include_raw_web: bool = True
+) -> Optional[Dict[str, Any]]:
+    spd = payload.get("storePlatformData") if isinstance(payload, dict) else None
+    pdv = spd.get("product-dv") if isinstance(spd, dict) else None
+    results = pdv.get("results") if isinstance(pdv, dict) else None
+    item = results.get(aid) if isinstance(results, dict) else None
+    page_data = payload.get("pageData") if isinstance(payload, dict) else None
+    if not isinstance(item, dict) and not isinstance(page_data, dict):
+        return None
+    item = item if isinstance(item, dict) else {}
+    p_data = page_data if isinstance(page_data, dict) else {}
+    sw_info = item.get("softwareInfo") if isinstance(item.get("softwareInfo"), dict) else {}
+
+    dedup_iaps: List[Dict[str, Any]] = []
+    seen_iap = set()
+    saw_iap = bool(item.get("hasInAppPurchases") or sw_info.get("hasInAppPurchases"))
+
+    for cand_list in (
+        p_data.get("addOns"),
+        item.get("topInAppPurchases"),
+        p_data.get("topInAppPurchases"),
+    ):
+        if not isinstance(cand_list, list):
+            continue
+        for entry in cand_list:
+            if not isinstance(entry, dict):
+                continue
+            nm = str(entry.get("name") or entry.get("title") or "").strip()
+            pr = str(entry.get("priceFormatted") or entry.get("price") or "").strip()
+            if not (nm and pr):
+                continue
+            saw_iap = True
+            key = (nm, pr)
+            if key in seen_iap:
+                continue
+            seen_iap.add(key)
+            buy_params = str(entry.get("buyParams") or "")
+            m_offer = re.search(r"offerName=([^&]+)", buy_params)
+            m_adam = re.search(r"salableAdamId=(\d+)", buy_params)
+            offer_sku = urllib.parse.unquote(m_offer.group(1)) if m_offer else ""
+            tier = _enrich_iap_tier(f"{nm} {offer_sku}".strip(), pr)
+            tier["title"] = nm
+            if m_adam:
+                tier["iap_id"] = m_adam.group(1)
+            if offer_sku:
+                tier["sku"] = offer_sku
+            dedup_iaps.append(tier)
+
+    if not dedup_iaps:
+        iap_pairs: List[Tuple[str, str]] = []
+        if _walk_iap_nodes(payload, iap_pairs):
+            saw_iap = True
+        for title, price in iap_pairs:
+            key = (title, price)
+            if key not in seen_iap:
+                seen_iap.add(key)
+                dedup_iaps.append(_enrich_iap_tier(title, price))
+
+    ur = item.get("userRating") if isinstance(item.get("userRating"), dict) else {}
+    rc_list = ur.get("ratingCountList")
+    hist = (
+        _normalize_histogram(rc_list, ur.get("value"), ur.get("ratingCount"))
+        if isinstance(rc_list, list) and len(rc_list) == 5
+        else (
+            {
+                "value": ur.get("value"),
+                "ratingCount": ur.get("ratingCount"),
+                "ratingCountList": None,
+            }
+            if ur.get("ratingCount") is not None
+            else None
+        )
+    )
+
+    vh_raw = (
+        p_data.get("versionHistory")
+        if isinstance(p_data.get("versionHistory"), list)
+        else (item.get("versionHistory") if isinstance(item.get("versionHistory"), list) else [])
+    )
+    vh = [
+        {
+            "version": v.get("versionString") or v.get("versionDisplay") or v.get("version"),
+            "release_date": v.get("releaseDate") or v.get("releaseTimestamp"),
+            "release_notes": v.get("releaseNotes"),
+        }
+        for v in vh_raw
+        if isinstance(v, dict)
+    ]
+
+    art = item.get("artwork") if isinstance(item.get("artwork"), dict) else {}
+    artwork_palette = (
+        {
+            "bgColor": art.get("bgColor"),
+            "textColor1": art.get("textColor1"),
+            "textColor2": art.get("textColor2"),
+            "textColor3": art.get("textColor3"),
+            "textColor4": art.get("textColor4"),
+        }
+        if art.get("bgColor")
+        else None
+    )
+
+    sim_ids = p_data.get("customersAlsoBoughtApps") if isinstance(p_data.get("customersAlsoBoughtApps"), list) else []
+    similar_apps = [
+        {"app_id": str(sid), "store_url": f"https://apps.apple.com/us/app/id{sid}"}
+        for sid in sim_ids
+        if str(sid).isdigit() and str(sid) != aid
+    ]
+    dev_ids = p_data.get("moreByThisDeveloper") if isinstance(p_data.get("moreByThisDeveloper"), list) else []
+    more_by_dev = [
+        {"app_id": str(did), "store_url": f"https://apps.apple.com/us/app/id{did}"}
+        for did in dev_ids
+        if str(did).isdigit() and str(did) != aid
+    ]
+
+    website_url = sw_info.get("websiteUrl") or item.get("sellerUrl") or item.get("artistUrl")
+    support_url = sw_info.get("supportUrl") or item.get("supportUrl") or item.get("supportURLForLanguage")
+    privacy_policy_url = sw_info.get("privacyPolicyUrl") or item.get("privacyPolicyUrl")
+
+    capabilities = {
+        "is_apple_watch_supported": bool(item.get("isAppleWatchSupported")),
+        "family_share_enabled_date": item.get("familyShareEnabledDate"),
+        "device_families": item.get("deviceFamilies") or [],
+        "file_size_by_device": item.get("fileSizeByDevice"),
+        "requirements_string": sw_info.get("requirementsString"),
+        "languages_display": sw_info.get("languagesDisplayString"),
+        "copyright": item.get("copyright"),
+        "website_url": website_url,
+        "support_url": support_url,
+        "privacy_policy_url": privacy_policy_url,
+        "has_eula": bool(sw_info.get("eulaUrl")),
+    }
+
+    subtitle = item.get("subtitle") or p_data.get("subtitle")
+    has_iap = bool(saw_iap or len(dedup_iaps) > 0)
+    return {
+        "app_id": aid,
+        "url": item.get("url") or item.get("shortUrl") or page_url,
+        "has_iap_badge": has_iap,
+        "iap_tiers": dedup_iaps,
+        "subtitle": subtitle,
+        "promotional_text": item.get("promotionalText"),
+        "artwork_palette": artwork_palette,
+        "chart_position": None,
+        "rating_histogram": hist,
+        "version_history": vh[:25],
+        "privacy_types": [],
+        "similar_apps": similar_apps,
+        "more_by_developer": more_by_dev,
+        "in_app_events": [],
+        "editorial_items": [],
+        "featured_reviews": [],
+        "video_previews": [],
+        "capabilities": capabilities,
+        "website_url": website_url,
+        "privacy_policy_url": privacy_policy_url,
+        "support_url": support_url,
+        "raw_web": payload if include_raw_web else None,
+    }
+
+
 def fetch_single_app_ssr(
     app_id: str,
     country: str = "us",
     include_raw_web: bool = True,
     timeout: float = 15.0,
 ) -> Optional[Dict[str, Any]]:
-    """Fetch and parse a single app's `serialized-server-data` L5 SSR payload."""
+    """
+    Fetch full L5 Storefront data (`addOns` IAPs + SKUs, subtitle, promo text,
+    25-release version history, artwork palette, similar/developer apps) via Apple's
+    geo-immune `MZStore.woa/wa/viewSoftware` JSON endpoint, with web SSR fallback.
+    """
     aid = str(app_id).strip()
     if not aid.isdigit():
         return None
     cc = country.lower()
     page_url = f"https://apps.apple.com/{cc}/app/id{aid}"
-    page_html = _http_get(
-        page_url,
-        headers={"Accept-Language": "en-US,en;q=0.9"},
-        timeout=timeout,
-        retries=1,
-    ).decode("utf-8", errors="replace")
-    m_ssr = re.search(
-        r'<script[^>]*id="serialized-server-data"[^>]*>(.*?)</script>',
-        page_html,
-        flags=re.S | re.I,
-    )
-    if not m_ssr:
-        return None
+
+    sf = STOREFRONT_HEADERS.get(cc.upper(), STOREFRONT_HEADERS["US"])
+    mz_url = f"https://itunes.apple.com/WebObjects/MZStore.woa/wa/viewSoftware?id={aid}&mt=8"
     try:
-        ssr_obj = json.loads(m_ssr.group(1).strip())
-    except json.JSONDecodeError:
-        return None
-    return _parse_ssr_product_page(
-        aid, page_url, ssr_obj, include_raw_web=include_raw_web
-    )
+        mz_raw = _http_get(
+            mz_url,
+            headers={"X-Apple-Store-Front": sf, "Accept-Language": "en-US,en;q=0.9"},
+            timeout=timeout,
+            retries=1,
+        ).decode("utf-8", errors="replace")
+        if mz_raw.lstrip().startswith("{"):
+            mz_obj = json.loads(mz_raw)
+            parsed_mz = _parse_mzstore_product_dv(
+                aid, page_url, mz_obj, include_raw_web=include_raw_web
+            )
+            if parsed_mz is not None:
+                return parsed_mz
+    except RateLimitHTTPError:
+        raise
+    except Exception:  # noqa: BLE001
+        pass
+
+    try:
+        page_html = _http_get(
+            page_url,
+            headers={"Accept-Language": "en-US,en;q=0.9"},
+            timeout=timeout,
+            retries=1,
+        ).decode("utf-8", errors="replace")
+        m_ssr = re.search(
+            r'<script[^>]*id="serialized-server-data"[^>]*>(.*?)</script>',
+            page_html,
+            flags=re.S | re.I,
+        )
+        if m_ssr:
+            ssr_obj = json.loads(m_ssr.group(1).strip())
+            parsed = _parse_ssr_product_page(
+                aid, page_url, ssr_obj, include_raw_web=include_raw_web
+            )
+            if parsed is not None:
+                return parsed
+    except RateLimitHTTPError:
+        raise
+    except Exception:  # noqa: BLE001
+        pass
+    return None
 
 
 def fetch_catalog_apps_rich(
@@ -1370,9 +1564,8 @@ def fetch_catalog_apps_rich(
 ) -> Dict[str, Dict[str, Any]]:
     """
     Fetch 100% of Apple's rich App Store catalog attributes & relationships:
-      1. Uses `amp-api-edge.apps.apple.com` in batches of 15 if an AMP Bearer JWT is available.
-      2. Automatically falls back to fetching Apple's 2MB SvelteKit SSR
-         `<script id="serialized-server-data">` JSON per app, extracting ALL shelves + `raw_web`.
+      1. Uses `amp-api-edge.apps.apple.com` in batches of 15 if `APPLE_AMP_TOKEN` is set.
+      2. Otherwise fetches Apple's fast, geo-immune `MZStore.woa/wa/viewSoftware` JSON.
     """
     import os
 
@@ -1381,7 +1574,7 @@ def fetch_catalog_apps_rich(
         return {}
 
     cc = country.lower()
-    token = os.environ.get("APPLE_AMP_TOKEN") or get_amp_bearer_token()
+    token = os.environ.get("APPLE_AMP_TOKEN")
     results: Dict[str, Dict[str, Any]] = {}
 
     if token:

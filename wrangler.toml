@@ -14,13 +14,16 @@ compatibility_flags = ["nodejs_compat"]
 [[d1_databases]]
 binding = "DB"
 database_name = "ship-fast-radar-db"
-database_id = "b2252204-00d8-41c7-a94d-17ff0efb1f59"
+database_id = "175eb47b-a470-4d47-9f37-2e53d01be322"
 migrations_dir = "cloudflare/migrations"
 
-# Cloudflare R2 Lossless Raw Apple Payload Vault (optional; keep `binding = "RAW_BUCKET"`)
-[[r2_buckets]]
-binding = "RAW_BUCKET"
-bucket_name = "ship-fast-radar-raw"
+# Cloudflare R2 Lossless Raw Apple Payload Vault (OPTIONAL).
+# Commented out by default so Cloudflare Free accounts without R2 billing enabled
+# never fail deployment or trigger binding errors (`radar-service.js` safely checks `if (env.RAW_BUCKET)`).
+# Uncomment if you have R2 enabled on your Cloudflare account:
+# [[r2_buckets]]
+# binding = "RAW_BUCKET"
+# bucket_name = "ship-fast-radar-raw"
 
 # Background Cron disabled by default on Cloudflare Free Tier to protect the 5M/day D1 row-read quota.
 # Uncomment below if you are on Workers Paid ($5/mo) and want automatic 6-hour snapshot patrols:

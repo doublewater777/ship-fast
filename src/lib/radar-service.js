@@ -58,9 +58,122 @@ export function jsonResponse(payload, status = 200, cacheSeconds = 0) {
 const IS_WORKERD_RUNTIME = typeof WebSocketPair !== "undefined";
 const _isolateCache = new Map();
 const MAX_ISOLATE_CACHE_KEYS = 80;
+const R2_SNAPSHOT_PREFIX = "_snapshots/v1/";
+const R2_SNAPSHOT_MAX_AGE_MS = 12 * 3600 * 1000;
 
-export function invalidateRadarCache() {
+export function invalidateRadarCache(rawEnv) {
   _isolateCache.clear();
+  if (IS_WORKERD_RUNTIME && rawEnv) {
+    const env = resolveRadarEnv(rawEnv);
+    if (env.RAW_BUCKET && typeof env.RAW_BUCKET.delete === "function") {
+      const cc = String(env.DEFAULT_COUNTRY || "US").toUpperCase();
+      const keys = [
+        `${R2_SNAPSHOT_PREFIX}stats_${cc}.json`,
+        `${R2_SNAPSHOT_PREFIX}opps_master_${cc}.json`,
+        `${R2_SNAPSHOT_PREFIX}movers_30_${cc}.json`,
+        `${R2_SNAPSHOT_PREFIX}acquisitions_ALL_${cc}.json`,
+        `${R2_SNAPSHOT_PREFIX}empires_2_${cc}.json`,
+      ];
+      Promise.all(keys.map((k) => env.RAW_BUCKET.delete(k).catch(() => {}))).catch(() => {});
+    }
+  }
+}
+
+async function readR2Snapshot(rawEnv, snapName, maxAgeMs = R2_SNAPSHOT_MAX_AGE_MS) {
+  if (!IS_WORKERD_RUNTIME) return undefined;
+  const env = resolveRadarEnv(rawEnv);
+  if (!env.RAW_BUCKET || typeof env.RAW_BUCKET.get !== "function") return undefined;
+  try {
+    const obj = await env.RAW_BUCKET.get(`${R2_SNAPSHOT_PREFIX}${snapName}.json`);
+    if (!obj) return undefined;
+    const parsed = JSON.parse(await obj.text());
+    const ts = parsed?.generated_at ? Date.parse(parsed.generated_at) : 0;
+    if (ts > 0 && Date.now() - ts > maxAgeMs) return undefined;
+    return parsed?.data;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeR2Snapshot(rawEnv, snapName, data) {
+  if (!IS_WORKERD_RUNTIME) return;
+  const env = resolveRadarEnv(rawEnv);
+  if (!env.RAW_BUCKET || typeof env.RAW_BUCKET.put !== "function") return;
+  const body = JSON.stringify({ generated_at: new Date().toISOString(), data });
+  env.RAW_BUCKET.put(`${R2_SNAPSHOT_PREFIX}${snapName}.json`, body, {
+    httpMetadata: { contentType: "application/json; charset=utf-8" },
+  }).catch(() => {});
+}
+
+function filterMasterDoneItems(masterItems, opts = {}) {
+  const category = String(opts.category || "ALL");
+  const signalType = String(opts.signal_type || "ALL");
+  const minScore = Number(opts.min_score || 0);
+  const minMrr = Number(opts.min_mrr || 0);
+  const crowding = String(opts.crowding || "all");
+  const repFilter = String(opts.replicability || "ALL").toUpperCase();
+  const costProfile = String(opts.cost_profile || "ALL");
+  const q = String(opts.q || "").trim().toLowerCase();
+  const sortBy = String(opts.sort || "score_desc");
+
+  let out = masterItems.filter((it) => {
+    if (category.toUpperCase() !== "ALL" && String(it.category || "").toLowerCase() !== category.toLowerCase()) {
+      return false;
+    }
+    if (signalType.toUpperCase() !== "ALL" && !(it.signal_types || []).includes(signalType)) {
+      return false;
+    }
+    if (minScore > 0 && Number(it.opportunity_score || 0) < minScore) return false;
+    if (minMrr > 0 && Number(it.market_estimate?.mrr_mid || 0) < minMrr) return false;
+    const clones = Number(it.clone_stampede_count || 0);
+    if (crowding === "safe_only" && clones >= 3) return false;
+    if (crowding === "warning" && (clones < 3 || clones > 4)) return false;
+    if (crowding === "crowded" && clones < 5) return false;
+    if (costProfile.toUpperCase() !== "ALL" && it.cost_profile !== costProfile) return false;
+    if (repFilter !== "ALL") {
+      const g = it.replicability?.grade || "B";
+      if (repFilter === "SA" ? g !== "S" && g !== "A" : g !== repFilter) return false;
+    }
+    if (q) {
+      const kwHit = String(it.keyword || "").toLowerCase().includes(q) || String(it.category || "").toLowerCase().includes(q);
+      const compHit = (it.top_competitors || []).some(
+        (c) =>
+          String(c.name || "").toLowerCase().includes(q) ||
+          String(c.subtitle || "").toLowerCase().includes(q) ||
+          String(c.seller_name || "").toLowerCase().includes(q)
+      );
+      const quoteHit =
+        it.featured_pain_quote &&
+        (String(it.featured_pain_quote.title || "").toLowerCase().includes(q) ||
+          String(it.featured_pain_quote.body || "").toLowerCase().includes(q));
+      if (!kwHit && !compHit && !quoteHit) return false;
+    }
+    return true;
+  });
+
+  out = [...out];
+  if (sortBy === "asa_desc") {
+    out.sort((a, b) => Number(b.asa_popularity ?? -1) - Number(a.asa_popularity ?? -1) || Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0));
+  } else if (sortBy === "replicability_desc") {
+    out.sort((a, b) => Number(b.replicability?.score || 0) - Number(a.replicability?.score || 0) || Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0));
+  } else if (sortBy === "mrr_desc") {
+    out.sort((a, b) => Number(b.market_estimate?.mrr_mid || 0) - Number(a.market_estimate?.mrr_mid || 0) || Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0));
+  } else if (sortBy === "downloads_desc") {
+    out.sort((a, b) => Number(b.market_estimate?.monthly_downloads_mid || 0) - Number(a.market_estimate?.monthly_downloads_mid || 0) || Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0));
+  } else if (sortBy === "rising_desc") {
+    out.sort((a, b) => Number(b.rising_star_count || 0) - Number(a.rising_star_count || 0) || Number(b.max_monthly_reviews || 0) - Number(a.max_monthly_reviews || 0) || Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0));
+  } else if (sortBy === "pain_desc") {
+    out.sort((a, b) => Number(b.pain_target_count || 0) - Number(a.pain_target_count || 0) || Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0));
+  } else if (sortBy === "demand_desc") {
+    out.sort((a, b) => Number(b.max_monthly_reviews || 0) - Number(a.max_monthly_reviews || 0) || Number(b.median_rating_count || 0) - Number(a.median_rating_count || 0));
+  } else if (sortBy === "clones_asc") {
+    out.sort((a, b) => Number(a.clone_stampede_count || 0) - Number(b.clone_stampede_count || 0) || Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0));
+  } else if (sortBy === "median_ratings_asc") {
+    out.sort((a, b) => Number(a.median_rating_count || 0) - Number(b.median_rating_count || 0) || Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0));
+  } else {
+    out.sort((a, b) => Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0) || Number(b.pain_target_count || 0) - Number(a.pain_target_count || 0));
+  }
+  return { count: out.length, items: out };
 }
 
 function getIsolateCache(key) {
@@ -405,11 +518,14 @@ export async function ensureD1Schema(rawEnv) {
 }
 
 export async function getStatsData(rawEnv, country = "US") {
-  const env = await ensureD1Schema(rawEnv);
+  const preEnv = resolveRadarEnv(rawEnv);
   const cc = country.toUpperCase();
   const cacheKey = `stats:${cc}`;
   const cached = getIsolateCache(cacheKey);
   if (cached) return cached;
+  const r2Snap = await readR2Snapshot(preEnv, `stats_${cc}`);
+  if (r2Snap) return setIsolateCache(cacheKey, r2Snap, 300_000);
+  const env = await ensureD1Schema(preEnv);
 
   // Single pass over keyword_tasks (~280 rows instead of 4 separate queries) + single pass over apps
   const [ktRes, appAggRow, countsRow] = await Promise.all([
@@ -496,12 +612,13 @@ export async function getStatsData(rawEnv, country = "US") {
     categories,
     scanner: { is_running: false, active_mode: "", last_error: null },
   };
+  writeR2Snapshot(env, `stats_${cc}`, result);
   return setIsolateCache(cacheKey, result, 300_000);
 }
 
 export async function getOpportunitiesData(rawEnv, opts = {}) {
-  const env = await ensureD1Schema(rawEnv);
-  const cc = (opts.country || env.DEFAULT_COUNTRY || "US").toUpperCase();
+  const preEnv = resolveRadarEnv(rawEnv);
+  const cc = (opts.country || preEnv.DEFAULT_COUNTRY || "US").toUpperCase();
   const oppCacheKey = `opps:${cc}:${JSON.stringify(opts)}`;
   const cachedOpp = getIsolateCache(oppCacheKey);
   if (cachedOpp) return cachedOpp;
@@ -515,6 +632,26 @@ export async function getOpportunitiesData(rawEnv, opts = {}) {
   const costProfile = opts.cost_profile || "ALL";
   const searchQ = opts.q || "";
   const sortBy = opts.sort || "score_desc";
+
+  // Zero-D1-Read Fast Path: serve ALL DONE/SCANNED filter & sort views from master isolate/R2 snapshot!
+  if (stageMode === "SCANNED" || stageMode === "DONE") {
+    let masterDone = getIsolateCache(`opps:master:${cc}`);
+    if (!masterDone) {
+      const r2Master = await readR2Snapshot(preEnv, `opps_master_${cc}`);
+      if (r2Master && Array.isArray(r2Master.items)) {
+        masterDone = r2Master.items;
+        setIsolateCache(`opps:master:${cc}`, masterDone, 300_000);
+      }
+    }
+    if (masterDone) {
+      return setIsolateCache(
+        oppCacheKey,
+        filterMasterDoneItems(masterDone, opts),
+        180_000
+      );
+    }
+  }
+  const env = await ensureD1Schema(preEnv);
 
   const where = ["t.country = ?"];
   const params = [cc];
@@ -864,6 +1001,20 @@ export async function getOpportunitiesData(rawEnv, opts = {}) {
     );
   }
 
+  const isUnfilteredDone =
+    (stageMode === "SCANNED" || stageMode === "DONE") &&
+    (!category || category.toUpperCase() === "ALL") &&
+    (!signalType || signalType.toUpperCase() === "ALL") &&
+    minScore <= 0 &&
+    minMrr <= 0 &&
+    crowding === "all" &&
+    replicabilityFilter === "ALL" &&
+    (!costProfile || costProfile.toUpperCase() === "ALL") &&
+    !searchQ;
+  if (isUnfilteredDone) {
+    setIsolateCache(`opps:master:${cc}`, items, 300_000);
+    writeR2Snapshot(env, `opps_master_${cc}`, { count: items.length, items });
+  }
   return setIsolateCache(
     oppCacheKey,
     { count: filteredItems.length, items: filteredItems },
@@ -3290,4 +3441,71 @@ export async function getAcquisitionTargetsData(rawEnv, opts = {}) {
   );
 }
 
+export async function getWorkerHealthData(rawEnv, country = "US") {
+  const env = resolveRadarEnv(rawEnv);
+  const cc = country.toUpperCase();
+  let r2SnapWarm = false;
+  if (env.RAW_BUCKET && typeof env.RAW_BUCKET.head === "function") {
+    try {
+      const headObj = await env.RAW_BUCKET.head(`${R2_SNAPSHOT_PREFIX}opps_master_${cc}.json`);
+      r2SnapWarm = Boolean(headObj);
+    } catch {
+      r2SnapWarm = false;
+    }
+  }
+  if (!env.DB) {
+    return {
+      ok: false,
+      error_code: "MISSING_D1_BINDING",
+      bindings: {
+        d1_bound: false,
+        d1_binding_name: null,
+        r2_bound: Boolean(env.RAW_BUCKET),
+        r2_binding_name: env.__r2_binding_name,
+        detected_env_keys: env.__env_keys,
+      },
+      r2_zero_read_snapshot_warm: r2SnapWarm,
+    };
+  }
+  try {
+    await ensureD1Schema(env);
+    const probe = await env.DB.prepare(
+      `SELECT
+         (SELECT COUNT(*) FROM keyword_tasks WHERE country = ? AND stage = 'DONE') AS done_tracks,
+         (SELECT COUNT(*) FROM keyword_tasks WHERE country = ? AND asa_popularity IS NOT NULL) AS official_asa_tracks,
+         (SELECT COUNT(*) FROM apps WHERE country = ? AND iap_tiers_json IS NOT NULL AND iap_tiers_json != '[]') AS l5_iap_apps`
+    )
+      .bind(cc, cc, cc)
+      .first();
+    return {
+      ok: true,
+      bindings: {
+        d1_bound: true,
+        d1_binding_name: env.__d1_binding_name,
+        r2_bound: Boolean(env.RAW_BUCKET),
+        r2_binding_name: env.__r2_binding_name,
+      },
+      r2_zero_read_snapshot_warm: r2SnapWarm,
+      d1_probe: {
+        done_tracks: Number(probe?.done_tracks || 0),
+        official_asa_tracks: Number(probe?.official_asa_tracks || 0),
+        l5_iap_apps: Number(probe?.l5_iap_apps || 0),
+      },
+    };
+  } catch (err) {
+    const diag = classifyRadarError(err, env);
+    return {
+      ok: false,
+      error_code: diag.error_code,
+      error: diag.error,
+      bindings: {
+        d1_bound: true,
+        d1_binding_name: env.__d1_binding_name,
+        r2_bound: Boolean(env.RAW_BUCKET),
+        r2_binding_name: env.__r2_binding_name,
+      },
+      r2_zero_read_snapshot_warm: r2SnapWarm,
+    };
+  }
+}
 

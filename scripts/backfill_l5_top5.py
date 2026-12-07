@@ -116,7 +116,11 @@ def select_target_apps(
 
             already_complete = bool(
                 ar["web_fetched_at"]
-                and (ar["subtitle"] is not None or ar["rating_histogram_json"] is not None)
+                and (
+                    ar["subtitle"] is not None
+                    or ar["rating_histogram_json"] is not None
+                    or ar["iap_tiers_json"] not in (None, "", "[]")
+                )
             )
             if not force and already_complete:
                 continue
@@ -422,12 +426,12 @@ def main() -> int:
             return 0
 
         t0 = time.time()
-        token = os.environ.get("APPLE_AMP_TOKEN") or get_amp_bearer_token()
+        token = os.environ.get("APPLE_AMP_TOKEN")
         if token:
-            print("  [Engine] AMP Media API Bearer JWT acquired -> 15-app batch mode active", flush=True)
+            print("  [Engine] AMP Media API Bearer token configured -> 15-app batch mode active", flush=True)
         else:
             print(
-                f"  [Engine] Using direct concurrent Apple SSR JSON mode ({args.workers} workers)",
+                f"  [Engine] Using direct concurrent Apple MZStore US JSON mode ({args.workers} workers)",
                 flush=True,
             )
 
