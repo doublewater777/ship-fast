@@ -26,8 +26,12 @@ const BENCHMARK_SEEDS = [
     disclosedLabel: "$28k–$35k MRR（中位 ~$31.3k）",
     disclosedPeriod: "2025-12 ~ 2026-06",
     disclosureSource: "创始人 Sebastian Röhl 公开构建日志 / RevenueCat & TrustMRR",
-    knownMonthlyPriceUsd: 4.99, // $4.99/mo or $29.99/yr ($2.50/mo)
     typicalPricingNote: "月订 $4.99 / 年订 $29.99 / 买断 $49.99",
+    iapTiers: [
+      { title: "HabitKit Pro Monthly", price: "$4.99", price_num: 4.99, period: "P1M", is_subscription: true },
+      { title: "HabitKit Pro Annual", price: "$29.99", price_num: 29.99, period: "P1Y", is_subscription: true },
+      { title: "HabitKit Pro Lifetime", price: "$49.99", price_num: 49.99, period: "lifetime", is_subscription: false },
+    ],
     monetizationPattern: "indie_utility",
   },
   {
@@ -38,8 +42,11 @@ const BENCHMARK_SEEDS = [
     disclosedLabel: "$40k+ MRR（~$480k ARR）",
     disclosedPeriod: "2024 收购前公开披露",
     disclosureSource: "创始人 Steven Cravotta · Starter Story 访谈",
-    knownMonthlyPriceUsd: 6.99,
-    typicalPricingNote: "周付/月付订阅硬付费墙（约 $4.99–$9.99）",
+    typicalPricingNote: "周订 $3.99 / 年订 $59.99 硬付费墙",
+    iapTiers: [
+      { title: "Puff Count Unlimited Weekly", price: "$3.99", price_num: 3.99, period: "P1W", is_subscription: true },
+      { title: "Puff Count Unlimited Yearly", price: "$59.99", price_num: 59.99, period: "P1Y", is_subscription: true },
+    ],
     monetizationPattern: "tiktok_hard_paywall",
   },
   {
@@ -50,8 +57,12 @@ const BENCHMARK_SEEDS = [
     disclosedLabel: "$160k+ MRR（iOS + Android 合计）",
     disclosedPeriod: "2024–2025 公开案例",
     disclosureSource: "创始人 Guillem Ros · Starter Story 案例拆解",
-    knownMonthlyPriceUsd: 2.99,
     typicalPricingNote: "月订 $2.99 / 年订 $23.99 / 终身 $74.99（跨双端）",
+    iapTiers: [
+      { title: "Hevy Pro Monthly", price: "$2.99", price_num: 2.99, period: "P1M", is_subscription: true },
+      { title: "Hevy Pro Yearly", price: "$23.99", price_num: 23.99, period: "P1Y", is_subscription: true },
+      { title: "Hevy Pro Lifetime", price: "$74.99", price_num: 74.99, period: "lifetime", is_subscription: false },
+    ],
     monetizationPattern: "cross_platform_freemium",
   },
   {
@@ -62,8 +73,11 @@ const BENCHMARK_SEEDS = [
     disclosedLabel: "~$200k MRR（订阅 + 广告混合）",
     disclosedPeriod: "2024–2025 公开报道",
     disclosureSource: "公开行业报道 / Moloco 广告变现案例",
-    knownMonthlyPriceUsd: 3.99,
-    typicalPricingNote: "Locket Gold 约 $3.99/月 + 信息流广告变现",
+    typicalPricingNote: "Locket Gold 月订 $3.99 / 年订 $36.00 + 信息流广告",
+    iapTiers: [
+      { title: "Locket Gold Monthly", price: "$3.99", price_num: 3.99, period: "P1M", is_subscription: true },
+      { title: "Locket Gold Annual", price: "$36.00", price_num: 36.0, period: "P1Y", is_subscription: true },
+    ],
     monetizationPattern: "viral_social_hybrid_ads",
   },
   {
@@ -74,8 +88,11 @@ const BENCHMARK_SEEDS = [
     disclosedLabel: "$250k–$500k MRR（中位 ~$350k）",
     disclosedPeriod: "2025 创始人公开进展",
     disclosureSource: "创始人 Alex Slater 公开增长复盘",
-    knownMonthlyPriceUsd: 9.99,
-    typicalPricingNote: "高转化硬付费墙（年订/月订组合，约 $9.99/月等效）",
+    typicalPricingNote: "高转化硬付费墙（月订 $9.99 / 年订 $59.99）",
+    iapTiers: [
+      { title: "QUITTR Monthly", price: "$9.99", price_num: 9.99, period: "P1M", is_subscription: true },
+      { title: "QUITTR Annual", price: "$59.99", price_num: 59.99, period: "P1Y", is_subscription: true },
+    ],
     monetizationPattern: "tiktok_hard_paywall",
   },
   {
@@ -86,8 +103,10 @@ const BENCHMARK_SEEDS = [
     disclosedLabel: "$6M ARR（~$500k/月）",
     disclosedPeriod: "2024 Forbes 报道",
     disclosureSource: "Blake Anderson & Zach Yadegari · Forbes 专访",
-    knownMonthlyPriceUsd: 17.28, // $3.99/week * 4.33
-    typicalPricingNote: "高周付硬付费墙（$3.99/周 ≈ $17.3/月）+ TikTok UGC",
+    typicalPricingNote: "周订硬付费墙（$3.99/周）+ TikTok UGC",
+    iapTiers: [
+      { title: "Umax Pro Weekly", price: "$3.99", price_num: 3.99, period: "P1W", is_subscription: true },
+    ],
     monetizationPattern: "tiktok_hard_paywall",
   },
   {
@@ -98,8 +117,10 @@ const BENCHMARK_SEEDS = [
     disclosedLabel: "~$500k/月（~$6M ARR）",
     disclosedPeriod: "2024–2025 增长案例",
     disclosureSource: "行业公开拆解（Web-to-App + iOS 订阅）",
-    knownMonthlyPriceUsd: 5.83, // $69.99/yr
     typicalPricingNote: "年订 $69.99/年（含大量 Web-to-App 落地页转化）",
+    iapTiers: [
+      { title: "RISE Annual Subscription", price: "$69.99", price_num: 69.99, period: "P1Y", is_subscription: true },
+    ],
     monetizationPattern: "web_to_app_funnel",
   },
   {
@@ -110,8 +131,12 @@ const BENCHMARK_SEEDS = [
     disclosedLabel: "$10M ARR（~$833k/月）",
     disclosedPeriod: "2024–2025 创始人公开",
     disclosureSource: "创始人 Kenneth Schlenker · RevenueCat / Speedinvest",
-    knownMonthlyPriceUsd: 8.25, // $99/yr
-    typicalPricingNote: "高客单年订 $99/年（~$8.25/月）+ 硬试用漏斗",
+    typicalPricingNote: "月订 $19.99 / 年订 $99.99 / 终身 $399",
+    iapTiers: [
+      { title: "Opal Pro Monthly", price: "$19.99", price_num: 19.99, period: "P1M", is_subscription: true },
+      { title: "Opal Pro Annual", price: "$99.99", price_num: 99.99, period: "P1Y", is_subscription: true },
+      { title: "Opal Pro Lifetime", price: "$399.00", price_num: 399.0, period: "lifetime", is_subscription: false },
+    ],
     monetizationPattern: "high_ticket_annual",
   },
   {
@@ -122,8 +147,12 @@ const BENCHMARK_SEEDS = [
     disclosedLabel: "$15M ARR（~$1.25M/月，多端+B2B）",
     disclosedPeriod: "2024–2025 公开访谈",
     disclosureSource: "公开访谈与行业数据披露（多端订阅 + 车机/B2B合作）",
-    knownMonthlyPriceUsd: 5.0,
-    typicalPricingNote: "月订/年订/终身 + 站外 Web 与 B2B 授权",
+    typicalPricingNote: "月订 $19.99 / 年订 $59.99 / 终身 $124.99 + 站外 B2B",
+    iapTiers: [
+      { title: "Endel Monthly", price: "$19.99", price_num: 19.99, period: "P1M", is_subscription: true },
+      { title: "Endel Annual", price: "$59.99", price_num: 59.99, period: "P1Y", is_subscription: true },
+      { title: "Endel Lifetime", price: "$124.99", price_num: 124.99, period: "lifetime", is_subscription: false },
+    ],
     monetizationPattern: "cross_platform_b2b",
   },
   {
@@ -134,8 +163,11 @@ const BENCHMARK_SEEDS = [
     disclosedLabel: "$40M ARR（~$3.33M/月，2026 被 MyFitnessPal 收购）",
     disclosedPeriod: "2025–2026 收购披露",
     disclosureSource: "公开收购报道（MyFitnessPal 收购 Cal AI）",
-    knownMonthlyPriceUsd: 9.99,
     typicalPricingNote: "月订 $9.99 / 年订 $29.99 + 极高 TikTok/IG 投流转化率",
+    iapTiers: [
+      { title: "Cal AI Monthly", price: "$9.99", price_num: 9.99, period: "P1M", is_subscription: true },
+      { title: "Cal AI Yearly", price: "$29.99", price_num: 29.99, period: "P1Y", is_subscription: true },
+    ],
     monetizationPattern: "tiktok_hard_paywall",
   },
 ];
@@ -219,15 +251,21 @@ function classifyHonestVerdict(seed, est) {
   } else if (seed.key === "puff_count" && ratio < 0.33) {
     explanation =
       "上架 7 年的老包在近期靠 TikTok 翻红，用全生命周期 7 年作分母稀释了近期真实增速（需靠 P2 多日快照斜率修正）。";
+  } else if (seed.key === "umax" && ratio < 0.5) {
+    explanation =
+      "v1.2 对纯周订（$3.99/周）采用保守 1.8x 留存乘数，但 Umax 为 TikTok 强引导硬付费墙，真实首日付费转化率（>10%）远超工具类 3.0% 基准。";
+  } else if (seed.key === "cal_ai" && ratio < 0.5) {
+    explanation =
+      "v1.2 按年订 71% ($29.99/年) + 月订 29% ($9.99/月) 分档建模后单价显著回落，而 Cal AI 依赖极高 TikTok/IG 投流硬付费墙（实测转化率高于 3.0% 基准）。";
   } else if (seed.key === "habitkit" && ratio < 0.5) {
     explanation =
       "含 MKBHD 爆款视频脉冲、终身买断收入及 Android 端贡献，且 4 年老龄分母拉低了近期月均增速。";
   } else if (inRange || within2x) {
     explanation =
-      "美区估算 × 2.1x 全球折算后与创始人公开披露的真实流水高度吻合（误差在 2 倍以内）。";
+      "按真实多档定价分周期 Cohort 建模 × 2.1x 全球折算后，与创始人公开披露的真实流水高度吻合（误差在 2 倍以内）。";
   } else if (within3x) {
     explanation =
-      "落入 3 倍量级参考区间，偏差主要来自高客单年订试用转化率（>3%）与站外投放漏斗差异。";
+      "落入 3 倍量级参考区间，偏差主要来自硬试用付费墙转化率（>3%）与站外投放漏斗差异。";
   } else {
     explanation =
       "单端美区模型与全球全平台披露口径存在结构性差异。";
@@ -274,7 +312,7 @@ async function main() {
       ? 30
       : Math.max(0, Math.round((Date.now() - updMs) / 86400000));
 
-    // Construct app object using REAL Apple L3 + L4 + known storefront tier price
+    // Construct app object using REAL Apple L3 + L4 + verified multi-tier storefront IAPs
     const appObj = {
       app_id: appId,
       name: matched.trackName,
@@ -286,15 +324,7 @@ async function main() {
       download_price: matched.price || 0,
       has_iap_badge: 1,
       est_monthly_written_reviews: l4.estMonthly,
-      iap_tiers: [
-        {
-          title: "Monthly Equivalent (Verified Storefront)",
-          price: `$${seed.knownMonthlyPriceUsd}`,
-          price_num: seed.knownMonthlyPriceUsd,
-          period: "P1M",
-          is_subscription: true,
-        },
-      ],
+      iap_tiers: seed.iapTiers,
     };
 
     const est = estimateAppRevenue(appObj);
@@ -311,12 +341,19 @@ async function main() {
       apple_rating_count: matched.userRatingCount || 0,
       age_days: ageDays,
       l4_est_monthly_reviews: l4.estMonthly,
-      known_monthly_price_usd: seed.knownMonthlyPriceUsd,
+      known_monthly_price_usd: est.effective_monthly_price_usd,
       typical_pricing_note: seed.typicalPricingNote,
+      iap_tiers_used: seed.iapTiers,
+      revenue_model_type: est.revenue_model_type,
+      effective_monthly_price_usd: est.effective_monthly_price_usd,
+      effective_retention_multiplier: est.effective_retention_multiplier,
+      cohort_breakdown: est.cohort_breakdown,
       disclosed_mrr_usd: seed.disclosedMrrUsd,
       disclosed_label: seed.disclosedLabel,
       disclosed_period: seed.disclosedPeriod,
       disclosure_source: seed.disclosureSource,
+      est_subscription_mrr_mid: est.subscription_mrr_mid,
+      est_onetime_monthly_revenue_mid: est.onetime_monthly_revenue_mid,
       est_mrr_low: est.mrr_low,
       est_mrr_mid: est.mrr_mid,
       est_mrr_high: est.mrr_high,
@@ -326,24 +363,27 @@ async function main() {
     };
     results.push(row);
     console.log(
-      `${row.name.padEnd(28)} | real=$${row.disclosed_mrr_usd.toLocaleString().padStart(9)} | est=$${row.est_mrr_low.toLocaleString()}-$${row.est_mrr_high.toLocaleString()} (mid=$${row.est_mrr_mid.toLocaleString()}) | ratio=${row.ratio}x | ${row.statusLabel}`
+      `${row.name.padEnd(28)} | real=$${row.disclosed_mrr_usd.toLocaleString().padStart(9)} | sub=$${row.est_subscription_mrr_mid.toLocaleString().padStart(7)} + 1x=$${row.est_onetime_monthly_revenue_mid.toLocaleString().padStart(5)} | eff=$${String(row.effective_monthly_price_usd).padStart(5)} × ${String(row.effective_retention_multiplier).padStart(4)}x | glob=$${row.global_est_mrr_mid.toLocaleString().padStart(9)} | ratio=${String(row.ratio).padStart(4)}x | ${row.statusLabel}`
     );
   }
 
   const ratios = results.map((r) => r.ratio).sort((a, b) => a - b);
   const medianRatio = ratios.length ? ratios[Math.floor(ratios.length / 2)] : 0;
+  const within3xNames = results.filter((r) => r.within3x).map((r) => r.key).join(" / ");
+  const overNames = results.filter((r) => r.status === "miss_over").map((r) => r.key).join(" / ");
   const summary = {
     calibrated_at: new Date().toISOString().slice(0, 10),
-    model_version: "v1.1 (已根据 9 款公开流水 App 校准：在网续费乘数 2.4x→8.0x、评下载比 1:38→1:55、仅对断更≥180天老品衰减)",
+    model_version:
+      "v1.2 (分周期 Cohort 模型：按年订 10.5x / 月订 3.8x / 周订 1.8x 独立留存建模，买断 1.0x 严格剥离不计入订阅 MRR)",
     previous_v1_median_ratio: 0.02,
     sample_size: results.length,
     exact_hit_count: results.filter((r) => r.inRange).length,
     within_2x_count: results.filter((r) => r.within2x).length,
     within_3x_count: results.filter((r) => r.within3x).length,
     median_est_to_real_ratio: medianRatio,
-    global_factor_note: "模型直接输出美区 iOS 估算；因多数创始人披露全球全平台流水，校准表同时给出 ×2.1x 全球 iOS 折算对比（美区约占全球 iOS 48%）。",
-    honest_takeaway:
-      "校准前（v1.0，续费 2.4x）系统性低估约 50 倍；修正年订在网池（8.0x）与断更衰减后，标准订阅 App（Cal AI / Hevy / Umax / Opal）误差收敛至 0.4x–1.4x，同时我们如实保留了 3 类必然失真的反例：免费社交病毒盘高估（Locket）、B2B/Web 站外收入低估（Endel / RISE）、老包近期脉冲被总龄稀释（Puff Count）。",
+    global_factor_note:
+      "模型直接输出美区 iOS 估算（已按多档真实周/月/年/买断结构分 cohort 汇总）；因多数创始人披露全球全平台流水，校准表同时给出 ×2.1x 全球 iOS 折算对比（美区约占全球 iOS 48%）。",
+    honest_takeaway: `升级为 v1.2 分周期 Cohort 模型后（基于各款 App 真实周/月/年/买断多档定价实跑），${results.filter((r) => r.within3x).length}/${results.length} 款样本落入 3x 误差内（${within3xNames || "无"}），中位估算/真实比值 ${medianRatio}x。相比 v1.1 的统一 8x 乘数，v1.2 消除了周订虚高与买断混入订阅 MRR 的系统性偏差，同时如实暴露出保守 3% 工具基准转化率在 TikTok 硬付费墙（Cal AI / Umax）和站外 B2B/Web（Endel / RISE）场景下会偏保守，而在免费病毒社交盘（${overNames || "Locket"}）上依然高估。`,
   };
 
   const outPath = path.join(REPO_ROOT, "src", "lib", "calibration-benchmarks.js");

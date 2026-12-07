@@ -191,6 +191,13 @@ export function deriveEffectivePricing(app) {
       subByPeriod.get(s.kind).push(s);
     }
 
+    const repOneTime =
+      onetimes.length > 0
+        ? Number(medianOf(onetimes.map((x) => x.rawUsd)).toFixed(2))
+        : 0;
+    const oneTimeShareWhenHybrid =
+      repOneTime >= 200 ? 0.03 : repOneTime >= 100 ? 0.06 : 0.1;
+
     const cohorts = [];
     if (subByPeriod.size > 0) {
       const presentPeriods = [...subByPeriod.keys()];
@@ -198,8 +205,8 @@ export function deriveEffectivePricing(app) {
         (acc, p) => acc + (SUBSCRIPTION_COHORT_BENCHMARKS[p]?.weight || 0.2),
         0
       );
-      // If both subscriptions and one-time lifetime unlocks exist, allocate 12% buyer share to lifetime
-      const subPoolShare = onetimes.length > 0 ? 0.88 : 1.0;
+      // If both subscriptions and one-time lifetime unlocks exist, scale lifetime buyer share by ticket size
+      const subPoolShare = onetimes.length > 0 ? 1 - oneTimeShareWhenHybrid : 1.0;
 
       for (const p of presentPeriods) {
         const list = subByPeriod.get(p);
@@ -222,8 +229,7 @@ export function deriveEffectivePricing(app) {
     }
 
     if (onetimes.length > 0) {
-      const repOneTime = Number(medianOf(onetimes.map((x) => x.rawUsd)).toFixed(2));
-      const share = subByPeriod.size > 0 ? 0.12 : 1.0;
+      const share = subByPeriod.size > 0 ? oneTimeShareWhenHybrid : 1.0;
       cohorts.push({
         period: "onetime",
         raw_usd: repOneTime,
@@ -236,10 +242,14 @@ export function deriveEffectivePricing(app) {
 
     const hasSub = subByPeriod.size > 0;
     const hasOneTime = onetimes.length > 0;
-    const weightedMonthly = cohorts.reduce(
-      (s, c) => s + c.monthly_equiv_usd * c.share,
-      0
-    );
+    const subCohorts = cohorts.filter((c) => c.is_subscription);
+    const subShareTotal = subCohorts.reduce((s, c) => s + c.share, 0);
+    // Keep effectiveMonthlyUsd strictly on subscription monthly equivalents when subscriptions exist,
+    // so a $399 lifetime option never distorts the displayed monthly subscription price.
+    const weightedMonthly =
+      hasSub && subShareTotal > 0
+        ? subCohorts.reduce((s, c) => s + c.monthly_equiv_usd * (c.share / subShareTotal), 0)
+        : repOneTime;
 
     return {
       effectiveMonthlyUsd: Number(weightedMonthly.toFixed(2)),
@@ -487,6 +497,22 @@ export function estimateAppRevenue(app, overrides = {}) {
         ? "medium"
         : "low";
 
+  const subShareSum = cohortBreakdown
+    .filter((c) => c.is_subscription)
+    .reduce((s, c) => s + c.share_pct, 0);
+  const effectiveRetentionMultiplier =
+    subShareSum > 0
+      ? Number(
+          cohortBreakdown
+            .filter((c) => c.is_subscription)
+            .reduce(
+              (s, c) => s + c.retention_multiplier * (c.share_pct / subShareSum),
+              0
+            )
+            .toFixed(2)
+        )
+      : 1.0;
+
   return {
     monthly_downloads_low: dlLow,
     monthly_downloads_mid: dlMidRounded,
@@ -500,6 +526,7 @@ export function estimateAppRevenue(app, overrides = {}) {
     onetime_monthly_revenue_mid: adjOneTimeRev,
     revenue_model_type: pricing.revenueModelType,
     effective_monthly_price_usd: pricing.effectiveMonthlyUsd,
+    effective_retention_multiplier: effectiveRetentionMultiplier,
     price_source: pricing.priceSource,
     has_subscription: pricing.hasSubscription,
     cohort_breakdown: cohortBreakdown,

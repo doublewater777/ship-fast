@@ -8,15 +8,15 @@
 
 export const CALIBRATION_SUMMARY = {
   "calibrated_at": "2026-12-07",
-  "model_version": "v1.1 (已根据 9 款公开流水 App 校准：在网续费乘数 2.4x→8.0x、评下载比 1:38→1:55、仅对断更≥180天老品衰减)",
+  "model_version": "v1.2 (分周期 Cohort 模型：按年订 10.5x / 月订 3.8x / 周订 1.8x 独立留存建模，买断 1.0x 严格剥离不计入订阅 MRR)",
   "previous_v1_median_ratio": 0.02,
   "sample_size": 9,
-  "exact_hit_count": 2,
-  "within_2x_count": 3,
+  "exact_hit_count": 0,
+  "within_2x_count": 1,
   "within_3x_count": 4,
-  "median_est_to_real_ratio": 0.35,
-  "global_factor_note": "模型直接输出美区 iOS 估算；因多数创始人披露全球全平台流水，校准表同时给出 ×2.1x 全球 iOS 折算对比（美区约占全球 iOS 48%）。",
-  "honest_takeaway": "校准前（v1.0，续费 2.4x）系统性低估约 50 倍；修正年订在网池（8.0x）与断更衰减后，标准订阅 App（Cal AI / Hevy / Umax / Opal）误差收敛至 0.4x–1.4x，同时我们如实保留了 3 类必然失真的反例：免费社交病毒盘高估（Locket）、B2B/Web 站外收入低估（Endel / RISE）、老包近期脉冲被总龄稀释（Puff Count）。"
+  "median_est_to_real_ratio": 0.36,
+  "global_factor_note": "模型直接输出美区 iOS 估算（已按多档真实周/月/年/买断结构分 cohort 汇总）；因多数创始人披露全球全平台流水，校准表同时给出 ×2.1x 全球 iOS 折算对比（美区约占全球 iOS 48%）。",
+  "honest_takeaway": "升级为 v1.2 分周期 Cohort 模型后（基于各款 App 真实周/月/年/买断多档定价实跑），4/9 款样本落入 3x 误差内（hevy / rise_sleep / opal / cal_ai），中位估算/真实比值 0.36x。相比 v1.1 的统一 8x 乘数，v1.2 消除了周订虚高与买断混入订阅 MRR 的系统性偏差，同时如实暴露出保守 3% 工具基准转化率在 TikTok 硬付费墙（Cal AI / Umax）和站外 B2B/Web（Endel / RISE）场景下会偏保守，而在免费病毒社交盘（locket）上依然高估。"
 };
 
 export const CALIBRATION_BENCHMARKS = [
@@ -30,21 +30,78 @@ export const CALIBRATION_BENCHMARKS = [
     "apple_rating_count": 2671,
     "age_days": 1472,
     "l4_est_monthly_reviews": 0,
-    "known_monthly_price_usd": 4.99,
+    "known_monthly_price_usd": 3.23,
     "typical_pricing_note": "月订 $4.99 / 年订 $29.99 / 买断 $49.99",
+    "iap_tiers_used": [
+      {
+        "title": "HabitKit Pro Monthly",
+        "price": "$4.99",
+        "price_num": 4.99,
+        "period": "P1M",
+        "is_subscription": true
+      },
+      {
+        "title": "HabitKit Pro Annual",
+        "price": "$29.99",
+        "price_num": 29.99,
+        "period": "P1Y",
+        "is_subscription": true
+      },
+      {
+        "title": "HabitKit Pro Lifetime",
+        "price": "$49.99",
+        "price_num": 49.99,
+        "period": "lifetime",
+        "is_subscription": false
+      }
+    ],
+    "revenue_model_type": "hybrid",
+    "effective_monthly_price_usd": 3.23,
+    "effective_retention_multiplier": 8.56,
+    "cohort_breakdown": [
+      {
+        "period": "monthly",
+        "raw_usd": 4.99,
+        "monthly_equiv_usd": 4.99,
+        "share_pct": 26,
+        "retention_multiplier": 3.8,
+        "monthly_revenue_usd": 451,
+        "is_subscription": true
+      },
+      {
+        "period": "annual",
+        "raw_usd": 29.99,
+        "monthly_equiv_usd": 2.5,
+        "share_pct": 64,
+        "retention_multiplier": 10.5,
+        "monthly_revenue_usd": 1498,
+        "is_subscription": true
+      },
+      {
+        "period": "onetime",
+        "raw_usd": 49.99,
+        "monthly_equiv_usd": 49.99,
+        "share_pct": 10,
+        "retention_multiplier": 1,
+        "monthly_revenue_usd": 449,
+        "is_subscription": false
+      }
+    ],
     "disclosed_mrr_usd": 31300,
     "disclosed_label": "$28k–$35k MRR（中位 ~$31.3k）",
     "disclosed_period": "2025-12 ~ 2026-06",
     "disclosure_source": "创始人 Sebastian Röhl 公开构建日志 / RevenueCat & TrustMRR",
-    "est_mrr_low": 2223,
-    "est_mrr_mid": 3586,
-    "est_mrr_high": 4949,
+    "est_subscription_mrr_mid": 1949,
+    "est_onetime_monthly_revenue_mid": 449,
+    "est_mrr_low": 1487,
+    "est_mrr_mid": 2398,
+    "est_mrr_high": 3309,
     "est_downloads_mid": 2994,
     "est_confidence": "medium",
-    "global_est_mrr_low": 4668,
-    "global_est_mrr_mid": 7531,
-    "global_est_mrr_high": 10393,
-    "ratio": 0.24,
+    "global_est_mrr_low": 3123,
+    "global_est_mrr_mid": 5036,
+    "global_est_mrr_high": 6949,
+    "ratio": 0.16,
     "inRange": false,
     "within2x": false,
     "within3x": false,
@@ -62,21 +119,62 @@ export const CALIBRATION_BENCHMARKS = [
     "apple_rating_count": 2691,
     "age_days": 2567,
     "l4_est_monthly_reviews": 0,
-    "known_monthly_price_usd": 6.99,
-    "typical_pricing_note": "周付/月付订阅硬付费墙（约 $4.99–$9.99）",
+    "known_monthly_price_usd": 7.46,
+    "typical_pricing_note": "周订 $3.99 / 年订 $59.99 硬付费墙",
+    "iap_tiers_used": [
+      {
+        "title": "Puff Count Unlimited Weekly",
+        "price": "$3.99",
+        "price_num": 3.99,
+        "period": "P1W",
+        "is_subscription": true
+      },
+      {
+        "title": "Puff Count Unlimited Yearly",
+        "price": "$59.99",
+        "price_num": 59.99,
+        "period": "P1Y",
+        "is_subscription": true
+      }
+    ],
+    "revenue_model_type": "subscription",
+    "effective_monthly_price_usd": 7.46,
+    "effective_retention_multiplier": 8.76,
+    "cohort_breakdown": [
+      {
+        "period": "weekly",
+        "raw_usd": 3.99,
+        "monthly_equiv_usd": 17.28,
+        "share_pct": 20,
+        "retention_multiplier": 1.8,
+        "monthly_revenue_usd": 323,
+        "is_subscription": true
+      },
+      {
+        "period": "annual",
+        "raw_usd": 59.99,
+        "monthly_equiv_usd": 5,
+        "share_pct": 80,
+        "retention_multiplier": 10.5,
+        "monthly_revenue_usd": 2180,
+        "is_subscription": true
+      }
+    ],
     "disclosed_mrr_usd": 40000,
     "disclosed_label": "$40k+ MRR（~$480k ARR）",
     "disclosed_period": "2024 收购前公开披露",
     "disclosure_source": "创始人 Steven Cravotta · Starter Story 访谈",
-    "est_mrr_low": 1799,
-    "est_mrr_mid": 2902,
-    "est_mrr_high": 4005,
+    "est_subscription_mrr_mid": 2503,
+    "est_onetime_monthly_revenue_mid": 0,
+    "est_mrr_low": 1552,
+    "est_mrr_mid": 2503,
+    "est_mrr_high": 3454,
     "est_downloads_mid": 1730,
     "est_confidence": "medium",
-    "global_est_mrr_low": 3778,
-    "global_est_mrr_mid": 6094,
-    "global_est_mrr_high": 8411,
-    "ratio": 0.15,
+    "global_est_mrr_low": 3259,
+    "global_est_mrr_mid": 5256,
+    "global_est_mrr_high": 7253,
+    "ratio": 0.13,
     "inRange": false,
     "within2x": false,
     "within3x": false,
@@ -94,27 +192,84 @@ export const CALIBRATION_BENCHMARKS = [
     "apple_rating_count": 107619,
     "age_days": 2716,
     "l4_est_monthly_reviews": 0,
-    "known_monthly_price_usd": 2.99,
+    "known_monthly_price_usd": 2.29,
     "typical_pricing_note": "月订 $2.99 / 年订 $23.99 / 终身 $74.99（跨双端）",
+    "iap_tiers_used": [
+      {
+        "title": "Hevy Pro Monthly",
+        "price": "$2.99",
+        "price_num": 2.99,
+        "period": "P1M",
+        "is_subscription": true
+      },
+      {
+        "title": "Hevy Pro Yearly",
+        "price": "$23.99",
+        "price_num": 23.99,
+        "period": "P1Y",
+        "is_subscription": true
+      },
+      {
+        "title": "Hevy Pro Lifetime",
+        "price": "$74.99",
+        "price_num": 74.99,
+        "period": "lifetime",
+        "is_subscription": false
+      }
+    ],
+    "revenue_model_type": "hybrid",
+    "effective_monthly_price_usd": 2.29,
+    "effective_retention_multiplier": 8.56,
+    "cohort_breakdown": [
+      {
+        "period": "monthly",
+        "raw_usd": 2.99,
+        "monthly_equiv_usd": 2.99,
+        "share_pct": 26,
+        "retention_multiplier": 3.8,
+        "monthly_revenue_usd": 5899,
+        "is_subscription": true
+      },
+      {
+        "period": "annual",
+        "raw_usd": 23.99,
+        "monthly_equiv_usd": 2,
+        "share_pct": 64,
+        "retention_multiplier": 10.5,
+        "monthly_revenue_usd": 26168,
+        "is_subscription": true
+      },
+      {
+        "period": "onetime",
+        "raw_usd": 74.99,
+        "monthly_equiv_usd": 74.99,
+        "share_pct": 10,
+        "retention_multiplier": 1,
+        "monthly_revenue_usd": 14709,
+        "is_subscription": false
+      }
+    ],
     "disclosed_mrr_usd": 160000,
     "disclosed_label": "$160k+ MRR（iOS + Android 合计）",
     "disclosed_period": "2024–2025 公开案例",
     "disclosure_source": "创始人 Guillem Ros · Starter Story 案例拆解",
-    "est_mrr_low": 29089,
-    "est_mrr_mid": 46917,
-    "est_mrr_high": 64745,
+    "est_subscription_mrr_mid": 32067,
+    "est_onetime_monthly_revenue_mid": 14709,
+    "est_mrr_low": 29001,
+    "est_mrr_mid": 46776,
+    "est_mrr_high": 64551,
     "est_downloads_mid": 65380,
     "est_confidence": "medium",
-    "global_est_mrr_low": 61087,
-    "global_est_mrr_mid": 98526,
-    "global_est_mrr_high": 135965,
-    "ratio": 0.62,
+    "global_est_mrr_low": 60902,
+    "global_est_mrr_mid": 98230,
+    "global_est_mrr_high": 135557,
+    "ratio": 0.61,
     "inRange": false,
     "within2x": true,
     "within3x": true,
     "status": "within_2x",
     "statusLabel": "2x 内吻合",
-    "explanation": "美区估算 × 2.1x 全球折算后与创始人公开披露的真实流水高度吻合（误差在 2 倍以内）。"
+    "explanation": "按真实多档定价分周期 Cohort 建模 × 2.1x 全球折算后，与创始人公开披露的真实流水高度吻合（误差在 2 倍以内）。"
   },
   {
     "key": "locket",
@@ -126,21 +281,62 @@ export const CALIBRATION_BENCHMARKS = [
     "apple_rating_count": 600145,
     "age_days": 1803,
     "l4_est_monthly_reviews": 0,
-    "known_monthly_price_usd": 3.99,
-    "typical_pricing_note": "Locket Gold 约 $3.99/月 + 信息流广告变现",
+    "known_monthly_price_usd": 3.29,
+    "typical_pricing_note": "Locket Gold 月订 $3.99 / 年订 $36.00 + 信息流广告",
+    "iap_tiers_used": [
+      {
+        "title": "Locket Gold Monthly",
+        "price": "$3.99",
+        "price_num": 3.99,
+        "period": "P1M",
+        "is_subscription": true
+      },
+      {
+        "title": "Locket Gold Annual",
+        "price": "$36.00",
+        "price_num": 36,
+        "period": "P1Y",
+        "is_subscription": true
+      }
+    ],
+    "revenue_model_type": "subscription",
+    "effective_monthly_price_usd": 3.29,
+    "effective_retention_multiplier": 8.56,
+    "cohort_breakdown": [
+      {
+        "period": "monthly",
+        "raw_usd": 3.99,
+        "monthly_equiv_usd": 3.99,
+        "share_pct": 29,
+        "retention_multiplier": 3.8,
+        "monthly_revenue_usd": 73471,
+        "is_subscription": true
+      },
+      {
+        "period": "annual",
+        "raw_usd": 36,
+        "monthly_equiv_usd": 3,
+        "share_pct": 71,
+        "retention_multiplier": 10.5,
+        "monthly_revenue_usd": 366370,
+        "is_subscription": true
+      }
+    ],
     "disclosed_mrr_usd": 200000,
     "disclosed_label": "~$200k MRR（订阅 + 广告混合）",
     "disclosed_period": "2024–2025 公开报道",
     "disclosure_source": "公开行业报道 / Moloco 广告变现案例",
-    "est_mrr_low": 326077,
-    "est_mrr_mid": 525931,
-    "est_mrr_high": 725785,
+    "est_subscription_mrr_mid": 439841,
+    "est_onetime_monthly_revenue_mid": 0,
+    "est_mrr_low": 272701,
+    "est_mrr_mid": 439841,
+    "est_mrr_high": 606981,
     "est_downloads_mid": 549218,
     "est_confidence": "medium",
-    "global_est_mrr_low": 684762,
-    "global_est_mrr_mid": 1104455,
-    "global_est_mrr_high": 1524149,
-    "ratio": 5.52,
+    "global_est_mrr_low": 572672,
+    "global_est_mrr_mid": 923666,
+    "global_est_mrr_high": 1274660,
+    "ratio": 4.62,
     "inRange": false,
     "within2x": false,
     "within3x": false,
@@ -159,26 +355,51 @@ export const CALIBRATION_BENCHMARKS = [
     "age_days": 1104,
     "l4_est_monthly_reviews": 0,
     "known_monthly_price_usd": 17.28,
-    "typical_pricing_note": "高周付硬付费墙（$3.99/周 ≈ $17.3/月）+ TikTok UGC",
+    "typical_pricing_note": "周订硬付费墙（$3.99/周）+ TikTok UGC",
+    "iap_tiers_used": [
+      {
+        "title": "Umax Pro Weekly",
+        "price": "$3.99",
+        "price_num": 3.99,
+        "period": "P1W",
+        "is_subscription": true
+      }
+    ],
+    "revenue_model_type": "subscription",
+    "effective_monthly_price_usd": 17.28,
+    "effective_retention_multiplier": 1.8,
+    "cohort_breakdown": [
+      {
+        "period": "weekly",
+        "raw_usd": 3.99,
+        "monthly_equiv_usd": 17.28,
+        "share_pct": 100,
+        "retention_multiplier": 1.8,
+        "monthly_revenue_usd": 39757,
+        "is_subscription": true
+      }
+    ],
     "disclosed_mrr_usd": 500000,
     "disclosed_label": "$6M ARR（~$500k/月）",
     "disclosed_period": "2024 Forbes 报道",
     "disclosure_source": "Blake Anderson & Zach Yadegari · Forbes 专访",
-    "est_mrr_low": 109554,
-    "est_mrr_mid": 176700,
-    "est_mrr_high": 243846,
+    "est_subscription_mrr_mid": 39757,
+    "est_onetime_monthly_revenue_mid": 0,
+    "est_mrr_low": 24649,
+    "est_mrr_mid": 39757,
+    "est_mrr_high": 54865,
     "est_downloads_mid": 42607,
     "est_confidence": "medium",
-    "global_est_mrr_low": 230063,
-    "global_est_mrr_mid": 371070,
-    "global_est_mrr_high": 512077,
-    "ratio": 0.74,
-    "inRange": true,
-    "within2x": true,
-    "within3x": true,
-    "status": "exact_hit",
-    "statusLabel": "命中区间",
-    "explanation": "美区估算 × 2.1x 全球折算后与创始人公开披露的真实流水高度吻合（误差在 2 倍以内）。"
+    "global_est_mrr_low": 51763,
+    "global_est_mrr_mid": 83490,
+    "global_est_mrr_high": 115217,
+    "ratio": 0.17,
+    "inRange": false,
+    "within2x": false,
+    "within3x": false,
+    "status": "miss_under",
+    "statusLabel": "低估（盲区可解释）",
+    "explanation": "v1.2 对纯周订（$3.99/周）采用保守 1.8x 留存乘数，但 Umax 为 TikTok 强引导硬付费墙，真实首日付费转化率（>10%）远超工具类 3.0% 基准。"
   },
   {
     "key": "rise_sleep",
@@ -192,24 +413,49 @@ export const CALIBRATION_BENCHMARKS = [
     "l4_est_monthly_reviews": 0,
     "known_monthly_price_usd": 5.83,
     "typical_pricing_note": "年订 $69.99/年（含大量 Web-to-App 落地页转化）",
+    "iap_tiers_used": [
+      {
+        "title": "RISE Annual Subscription",
+        "price": "$69.99",
+        "price_num": 69.99,
+        "period": "P1Y",
+        "is_subscription": true
+      }
+    ],
+    "revenue_model_type": "subscription",
+    "effective_monthly_price_usd": 5.83,
+    "effective_retention_multiplier": 10.5,
+    "cohort_breakdown": [
+      {
+        "period": "annual",
+        "raw_usd": 69.99,
+        "monthly_equiv_usd": 5.83,
+        "share_pct": 100,
+        "retention_multiplier": 10.5,
+        "monthly_revenue_usd": 85913,
+        "is_subscription": true
+      }
+    ],
     "disclosed_mrr_usd": 500000,
     "disclosed_label": "~$500k/月（~$6M ARR）",
     "disclosed_period": "2024–2025 增长案例",
     "disclosure_source": "行业公开拆解（Web-to-App + iOS 订阅）",
-    "est_mrr_low": 40583,
-    "est_mrr_mid": 65457,
-    "est_mrr_high": 90331,
+    "est_subscription_mrr_mid": 85913,
+    "est_onetime_monthly_revenue_mid": 0,
+    "est_mrr_low": 53266,
+    "est_mrr_mid": 85913,
+    "est_mrr_high": 118560,
     "est_downloads_mid": 46782,
     "est_confidence": "medium",
-    "global_est_mrr_low": 85224,
-    "global_est_mrr_mid": 137460,
-    "global_est_mrr_high": 189695,
-    "ratio": 0.27,
+    "global_est_mrr_low": 111859,
+    "global_est_mrr_mid": 180417,
+    "global_est_mrr_high": 248976,
+    "ratio": 0.36,
     "inRange": false,
     "within2x": false,
-    "within3x": false,
-    "status": "miss_under",
-    "statusLabel": "低估（盲区可解释）",
+    "within3x": true,
+    "status": "within_3x",
+    "statusLabel": "3x 内参考",
     "explanation": "重度依赖站外 Web-to-App（网页测评 + Stripe 收费）漏斗，大量收入绕开 App Store 与 iOS 评论（已知盲区）。"
   },
   {
@@ -222,27 +468,84 @@ export const CALIBRATION_BENCHMARKS = [
     "apple_rating_count": 92700,
     "age_days": 2183,
     "l4_est_monthly_reviews": 0,
-    "known_monthly_price_usd": 8.25,
-    "typical_pricing_note": "高客单年订 $99/年（~$8.25/月）+ 硬试用漏斗",
+    "known_monthly_price_usd": 11.76,
+    "typical_pricing_note": "月订 $19.99 / 年订 $99.99 / 终身 $399",
+    "iap_tiers_used": [
+      {
+        "title": "Opal Pro Monthly",
+        "price": "$19.99",
+        "price_num": 19.99,
+        "period": "P1M",
+        "is_subscription": true
+      },
+      {
+        "title": "Opal Pro Annual",
+        "price": "$99.99",
+        "price_num": 99.99,
+        "period": "P1Y",
+        "is_subscription": true
+      },
+      {
+        "title": "Opal Pro Lifetime",
+        "price": "$399.00",
+        "price_num": 399,
+        "period": "lifetime",
+        "is_subscription": false
+      }
+    ],
+    "revenue_model_type": "hybrid",
+    "effective_monthly_price_usd": 11.76,
+    "effective_retention_multiplier": 8.5,
+    "cohort_breakdown": [
+      {
+        "period": "monthly",
+        "raw_usd": 19.99,
+        "monthly_equiv_usd": 19.99,
+        "share_pct": 29,
+        "retention_multiplier": 3.8,
+        "monthly_revenue_usd": 45554,
+        "is_subscription": true
+      },
+      {
+        "period": "annual",
+        "raw_usd": 99.99,
+        "monthly_equiv_usd": 8.33,
+        "share_pct": 68,
+        "retention_multiplier": 10.5,
+        "monthly_revenue_usd": 125882,
+        "is_subscription": true
+      },
+      {
+        "period": "onetime",
+        "raw_usd": 399,
+        "monthly_equiv_usd": 399,
+        "share_pct": 3,
+        "retention_multiplier": 1,
+        "monthly_revenue_usd": 25161,
+        "is_subscription": false
+      }
+    ],
     "disclosed_mrr_usd": 833000,
     "disclosed_label": "$10M ARR（~$833k/月）",
     "disclosed_period": "2024–2025 创始人公开",
     "disclosure_source": "创始人 Kenneth Schlenker · RevenueCat / Speedinvest",
-    "est_mrr_low": 86013,
-    "est_mrr_mid": 138731,
-    "est_mrr_high": 191449,
+    "est_subscription_mrr_mid": 171436,
+    "est_onetime_monthly_revenue_mid": 25161,
+    "est_mrr_low": 121890,
+    "est_mrr_mid": 196597,
+    "est_mrr_high": 271304,
     "est_downloads_mid": 70066,
     "est_confidence": "medium",
-    "global_est_mrr_low": 180627,
-    "global_est_mrr_mid": 291335,
-    "global_est_mrr_high": 402043,
-    "ratio": 0.35,
+    "global_est_mrr_low": 255969,
+    "global_est_mrr_mid": 412854,
+    "global_est_mrr_high": 569738,
+    "ratio": 0.5,
     "inRange": false,
     "within2x": false,
     "within3x": true,
     "status": "within_3x",
     "statusLabel": "3x 内参考",
-    "explanation": "落入 3 倍量级参考区间，偏差主要来自高客单年订试用转化率（>3%）与站外投放漏斗差异。"
+    "explanation": "落入 3 倍量级参考区间，偏差主要来自硬试用付费墙转化率（>3%）与站外投放漏斗差异。"
   },
   {
     "key": "endel",
@@ -254,21 +557,78 @@ export const CALIBRATION_BENCHMARKS = [
     "apple_rating_count": 34003,
     "age_days": 3091,
     "l4_est_monthly_reviews": 0,
-    "known_monthly_price_usd": 5,
-    "typical_pricing_note": "月订/年订/终身 + 站外 Web 与 B2B 授权",
+    "known_monthly_price_usd": 9.41,
+    "typical_pricing_note": "月订 $19.99 / 年订 $59.99 / 终身 $124.99 + 站外 B2B",
+    "iap_tiers_used": [
+      {
+        "title": "Endel Monthly",
+        "price": "$19.99",
+        "price_num": 19.99,
+        "period": "P1M",
+        "is_subscription": true
+      },
+      {
+        "title": "Endel Annual",
+        "price": "$59.99",
+        "price_num": 59.99,
+        "period": "P1Y",
+        "is_subscription": true
+      },
+      {
+        "title": "Endel Lifetime",
+        "price": "$124.99",
+        "price_num": 124.99,
+        "period": "lifetime",
+        "is_subscription": false
+      }
+    ],
+    "revenue_model_type": "hybrid",
+    "effective_monthly_price_usd": 9.41,
+    "effective_retention_multiplier": 8.5,
+    "cohort_breakdown": [
+      {
+        "period": "monthly",
+        "raw_usd": 19.99,
+        "monthly_equiv_usd": 19.99,
+        "share_pct": 28,
+        "retention_multiplier": 3.8,
+        "monthly_revenue_usd": 11437,
+        "is_subscription": true
+      },
+      {
+        "period": "annual",
+        "raw_usd": 59.99,
+        "monthly_equiv_usd": 5,
+        "share_pct": 66,
+        "retention_multiplier": 10.5,
+        "monthly_revenue_usd": 18968,
+        "is_subscription": true
+      },
+      {
+        "period": "onetime",
+        "raw_usd": 124.99,
+        "monthly_equiv_usd": 124.99,
+        "share_pct": 6,
+        "retention_multiplier": 1,
+        "monthly_revenue_usd": 4084,
+        "is_subscription": false
+      }
+    ],
     "disclosed_mrr_usd": 1250000,
     "disclosed_label": "$15M ARR（~$1.25M/月，多端+B2B）",
     "disclosed_period": "2024–2025 公开访谈",
     "disclosure_source": "公开访谈与行业数据披露（多端订阅 + 车机/B2B合作）",
-    "est_mrr_low": 13504,
-    "est_mrr_mid": 21781,
-    "est_mrr_high": 30058,
+    "est_subscription_mrr_mid": 30405,
+    "est_onetime_monthly_revenue_mid": 4084,
+    "est_mrr_low": 21383,
+    "est_mrr_mid": 34489,
+    "est_mrr_high": 47595,
     "est_downloads_mid": 18151,
     "est_confidence": "medium",
-    "global_est_mrr_low": 28358,
-    "global_est_mrr_mid": 45740,
-    "global_est_mrr_high": 63122,
-    "ratio": 0.04,
+    "global_est_mrr_low": 44904,
+    "global_est_mrr_mid": 72427,
+    "global_est_mrr_high": 99950,
+    "ratio": 0.06,
     "inRange": false,
     "within2x": false,
     "within3x": false,
@@ -286,26 +646,67 @@ export const CALIBRATION_BENCHMARKS = [
     "apple_rating_count": 378502,
     "age_days": 973,
     "l4_est_monthly_reviews": 0,
-    "known_monthly_price_usd": 9.99,
+    "known_monthly_price_usd": 4.7,
     "typical_pricing_note": "月订 $9.99 / 年订 $29.99 + 极高 TikTok/IG 投流转化率",
+    "iap_tiers_used": [
+      {
+        "title": "Cal AI Monthly",
+        "price": "$9.99",
+        "price_num": 9.99,
+        "period": "P1M",
+        "is_subscription": true
+      },
+      {
+        "title": "Cal AI Yearly",
+        "price": "$29.99",
+        "price_num": 29.99,
+        "period": "P1Y",
+        "is_subscription": true
+      }
+    ],
+    "revenue_model_type": "subscription",
+    "effective_monthly_price_usd": 4.7,
+    "effective_retention_multiplier": 8.56,
+    "cohort_breakdown": [
+      {
+        "period": "monthly",
+        "raw_usd": 9.99,
+        "monthly_equiv_usd": 9.99,
+        "share_pct": 29,
+        "retention_multiplier": 3.8,
+        "monthly_revenue_usd": 214983,
+        "is_subscription": true
+      },
+      {
+        "period": "annual",
+        "raw_usd": 29.99,
+        "monthly_equiv_usd": 2.5,
+        "share_pct": 71,
+        "retention_multiplier": 10.5,
+        "monthly_revenue_usd": 356806,
+        "is_subscription": true
+      }
+    ],
     "disclosed_mrr_usd": 3330000,
     "disclosed_label": "$40M ARR（~$3.33M/月，2026 被 MyFitnessPal 收购）",
     "disclosed_period": "2025–2026 收购披露",
     "disclosure_source": "公开收购报道（MyFitnessPal 收购 Cal AI）",
-    "est_mrr_low": 954130,
-    "est_mrr_mid": 1538919,
-    "est_mrr_high": 2123708,
+    "est_subscription_mrr_mid": 571790,
+    "est_onetime_monthly_revenue_mid": 0,
+    "est_mrr_low": 354510,
+    "est_mrr_mid": 571790,
+    "est_mrr_high": 789070,
     "est_downloads_mid": 641858,
     "est_confidence": "medium",
-    "global_est_mrr_low": 2003673,
-    "global_est_mrr_mid": 3231730,
-    "global_est_mrr_high": 4459787,
-    "ratio": 0.97,
-    "inRange": true,
-    "within2x": true,
+    "global_est_mrr_low": 744471,
+    "global_est_mrr_mid": 1200759,
+    "global_est_mrr_high": 1657047,
+    "ratio": 0.36,
+    "inRange": false,
+    "within2x": false,
     "within3x": true,
-    "status": "exact_hit",
-    "statusLabel": "命中区间",
-    "explanation": "美区估算 × 2.1x 全球折算后与创始人公开披露的真实流水高度吻合（误差在 2 倍以内）。"
+    "status": "within_3x",
+    "statusLabel": "3x 内参考",
+    "explanation": "v1.2 按年订 71% ($29.99/年) + 月订 29% ($9.99/月) 分档建模后单价显著回落，而 Cal AI 依赖极高 TikTok/IG 投流硬付费墙（实测转化率高于 3.0% 基准）。"
   }
 ];

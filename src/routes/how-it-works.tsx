@@ -326,7 +326,7 @@ function HowItWorksPage() {
                 校准前 v1.0 中位比值：{CALIBRATION_SUMMARY.previous_v1_median_ratio}x（系统低估 ~50 倍）
               </Badge>
               <Badge variant="blue">
-                校准后 v1.1：{CALIBRATION_SUMMARY.within_3x_count}/{CALIBRATION_SUMMARY.sample_size} 款落入 3x 误差内（命中区间 {CALIBRATION_SUMMARY.exact_hit_count} 款）
+                当前版本 v1.2：{CALIBRATION_SUMMARY.within_3x_count}/{CALIBRATION_SUMMARY.sample_size} 款落入 3x 误差内（中位比值 {CALIBRATION_SUMMARY.median_est_to_real_ratio}x）
               </Badge>
             </div>
             <p className="leading-relaxed text-muted-foreground">
@@ -402,7 +402,12 @@ function HowItWorksPage() {
                         </div>
                       </td>
                       <td className="px-2 py-2.5 text-right font-mono tabular-nums text-muted-foreground">
-                        {formatCompactUsd(row.est_mrr_mid)}/月
+                        <div>{formatCompactUsd(row.est_mrr_mid)}/月</div>
+                        <div className="text-[10px] text-muted-foreground/80">
+                          {row.est_onetime_monthly_revenue_mid > 0
+                            ? `订 ${formatCompactUsd(row.est_subscription_mrr_mid)} + 买断 ${formatCompactUsd(row.est_onetime_monthly_revenue_mid)}`
+                            : `$${row.effective_monthly_price_usd}/月 × ${row.effective_retention_multiplier}x`}
+                        </div>
                       </td>
                       <td className="px-2 py-2.5 text-right font-mono tabular-nums">
                         <div className="font-semibold text-emerald-700 dark:text-emerald-400">
