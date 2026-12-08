@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as HowItWorksRouteImport } from './routes/how-it-works'
+import { Route as LlmsDottxtRouteImport } from './routes/llms[.]txt'
 import { Route as ApiAcquisitionsRouteImport } from './routes/api/acquisitions'
 import { Route as ApiAnomaliesRouteImport } from './routes/api/anomalies'
 import { Route as ApiAppHistoryRouteImport } from './routes/api/app-history'
@@ -39,6 +40,11 @@ const IndexRoute = IndexRouteImport.update({
 const HowItWorksRoute = HowItWorksRouteImport.update({
   id: '/how-it-works',
   path: '/how-it-works',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LlmsDottxtRoute = LlmsDottxtRouteImport.update({
+  id: '/llms.txt',
+  path: '/llms.txt',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiAcquisitionsRoute = ApiAcquisitionsRouteImport.update({
@@ -140,6 +146,7 @@ const ApiV1SplatRoute = ApiV1SplatRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/how-it-works': typeof HowItWorksRoute
+  '/llms.txt': typeof LlmsDottxtRoute
   '/api/acquisitions': typeof ApiAcquisitionsRoute
   '/api/anomalies': typeof ApiAnomaliesRoute
   '/api/app-history': typeof ApiAppHistoryRoute
@@ -163,6 +170,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/how-it-works': typeof HowItWorksRoute
+  '/llms.txt': typeof LlmsDottxtRoute
   '/api/acquisitions': typeof ApiAcquisitionsRoute
   '/api/anomalies': typeof ApiAnomaliesRoute
   '/api/app-history': typeof ApiAppHistoryRoute
@@ -187,6 +195,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/how-it-works': typeof HowItWorksRoute
+  '/llms.txt': typeof LlmsDottxtRoute
   '/api/acquisitions': typeof ApiAcquisitionsRoute
   '/api/anomalies': typeof ApiAnomaliesRoute
   '/api/app-history': typeof ApiAppHistoryRoute
@@ -212,6 +221,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/how-it-works'
+    | '/llms.txt'
     | '/api/acquisitions'
     | '/api/anomalies'
     | '/api/app-history'
@@ -235,6 +245,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/how-it-works'
+    | '/llms.txt'
     | '/api/acquisitions'
     | '/api/anomalies'
     | '/api/app-history'
@@ -258,6 +269,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/how-it-works'
+    | '/llms.txt'
     | '/api/acquisitions'
     | '/api/anomalies'
     | '/api/app-history'
@@ -282,6 +294,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   HowItWorksRoute: typeof HowItWorksRoute
+  LlmsDottxtRoute: typeof LlmsDottxtRoute
   ApiAcquisitionsRoute: typeof ApiAcquisitionsRoute
   ApiAnomaliesRoute: typeof ApiAnomaliesRoute
   ApiAppHistoryRoute: typeof ApiAppHistoryRoute
@@ -317,6 +330,13 @@ declare module '@tanstack/react-router' {
       path: '/how-it-works'
       fullPath: '/how-it-works'
       preLoaderRoute: typeof HowItWorksRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/llms.txt': {
+      id: '/llms.txt'
+      path: '/llms.txt'
+      fullPath: '/llms.txt'
+      preLoaderRoute: typeof LlmsDottxtRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/acquisitions': {
@@ -458,6 +478,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   HowItWorksRoute: HowItWorksRoute,
+  LlmsDottxtRoute: LlmsDottxtRoute,
   ApiAcquisitionsRoute: ApiAcquisitionsRoute,
   ApiAnomaliesRoute: ApiAnomaliesRoute,
   ApiAppHistoryRoute: ApiAppHistoryRoute,

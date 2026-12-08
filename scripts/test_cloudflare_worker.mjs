@@ -1056,7 +1056,7 @@ test("Cloudflare Worker + D1 + R2 + Glisse Static Assets end-to-end verification
       "Expected top5_cross_platform array in MCP shipfast_cross_verify_track"
     );
 
-    // 13. Zero-Token HTTP Open API (/api/v1/* + /api/openapi.json + Batch + Security Guard + Custom CF SEO Proxy)
+    // 13. Zero-Token 24-Tool AI Open API (/api/v1/* + /llms.txt + /api/v1/skill.md + /api/openapi.json + Batch)
     const toolsCatResp = await worker.fetch(new Request("http://edge.local/api/v1/tools"), env, {});
     assert.equal(toolsCatResp.status, 200);
     assert.equal(toolsCatResp.headers.get("x-auth-mode"), "public-zero-token");
@@ -1064,16 +1064,34 @@ test("Cloudflare Worker + D1 + R2 + Glisse Static Assets end-to-end verification
     const toolsCatJson = await toolsCatResp.json();
     assert.equal(toolsCatJson.ok, true);
     assert.equal(toolsCatJson.token_required, false);
-    assert.equal(toolsCatJson.total_tools, 11);
-    assert(toolsCatJson.tools.some((t) => t.tool === "search_tracks" && t.auth_required === false));
+    assert.equal(toolsCatJson.total_tools, 24);
+    assert.deepEqual(toolsCatJson.categories_summary, {
+      decision: 10,
+      raw_and_live: 9,
+      execution_and_knowledge: 5,
+    });
+    assert(toolsCatJson.tools.some((t) => t.tool === "find_golden_wedges" && t.category === "decision"));
+    assert(toolsCatJson.tools.some((t) => t.tool === "live_apple_serp" && t.category === "raw_and_live"));
+    assert(toolsCatJson.tools.some((t) => t.tool === "execution_blueprint" && t.category === "execution_and_knowledge"));
+
+    const llmsResp = await worker.fetch(new Request("http://edge.local/llms.txt"), env, {});
+    assert.equal(llmsResp.status, 200);
+    const llmsText = await llmsResp.text();
+    assert(llmsText.includes("find_golden_wedges") && llmsText.includes("live_apple_serp"));
+
+    const skillMdResp = await worker.fetch(new Request("http://edge.local/api/v1/skill.md"), env, {});
+    assert.equal(skillMdResp.status, 200);
+    const skillMdText = await skillMdResp.text();
+    assert(skillMdText.includes("name: shipfast-ios-venture-api"));
 
     const openApiResp = await worker.fetch(new Request("http://edge.local/api/openapi.json"), env, {});
     assert.equal(openApiResp.status, 200);
     const openApiJson = await openApiResp.json();
     assert.equal(openApiJson.openapi, "3.1.0");
     assert.deepEqual(openApiJson.security, []);
-    assert(openApiJson.paths["/api/v1/search_tracks"]?.get && openApiJson.paths["/api/v1/search_tracks"]?.post);
-    assert(openApiJson.paths["/api/v1/track_precision"]?.post);
+    assert.equal(Object.keys(openApiJson.paths).length, 24);
+    assert(openApiJson.paths["/api/v1/find_golden_wedges"]?.get);
+    assert(openApiJson.paths["/api/v1/live_apple_serp"]?.get);
 
     const kitResp = await worker.fetch(
       new Request("http://edge.local/api/v1/agent-kit?format=openai"),
@@ -1083,8 +1101,51 @@ test("Cloudflare Worker + D1 + R2 + Glisse Static Assets end-to-end verification
     assert.equal(kitResp.status, 200);
     const kitJson = await kitResp.json();
     assert.equal(kitJson.token_required, false);
-    assert.equal(kitJson.tools.length, 11);
+    assert.equal(kitJson.tools.length, 24);
     assert.equal(kitJson.tools[0].type, "function");
+
+    const kitDecOnly = await (
+      await worker.fetch(new Request("http://edge.local/api/v1/agent-kit?format=anthropic&category=decision"), env, {})
+    ).json();
+    assert.equal(kitDecOnly.tools.length, 10);
+
+    // Test new AI tools: decision_playbook, asa_keywords, pain_clusters, execution_blueprint, compare_tracks
+    d1.resetCounter();
+    const pbJson = await (
+      await worker.fetch(new Request("http://edge.local/api/v1/decision_playbook?topic=niche_selection&raw=1"), env, {})
+    ).json();
+    assert(pbJson.playbook?.decision_thresholds?.green_light_aso_difficulty_max === 45);
+
+    d1.resetCounter();
+    const asaKwJson = await (
+      await worker.fetch(new Request("http://edge.local/api/v1/asa_keywords?country=US&min_sp=50&limit=5&raw=1"), env, {})
+    ).json();
+    assert(Array.isArray(asaKwJson.items) && asaKwJson.items.length >= 1);
+
+    d1.resetCounter();
+    const bpToolJson = await (
+      await worker.fetch(
+        new Request(`http://edge.local/api/v1/execution_blueprint?keyword=${encodeURIComponent(arenaKeyword)}&raw=1`),
+        env,
+        {}
+      )
+    ).json();
+    assert.equal(bpToolJson.aso_locales.length, 6);
+    assert.equal(bpToolJson.asa_campaigns.length, 4);
+
+    const secondKw = topJson.items.find((x) => x.keyword !== arenaKeyword)?.keyword || "time card calculator";
+    d1.resetCounter();
+    const cmpJson = await (
+      await worker.fetch(
+        new Request(
+          `http://edge.local/api/v1/compare_tracks?keywords=${encodeURIComponent(`${arenaKeyword},${secondKw}`)}&raw=1`
+        ),
+        env,
+        {}
+      )
+    ).json();
+    assert.equal(cmpJson.compared_count, 2);
+    assert(cmpJson.recommended_winner?.keyword);
 
     // Zero-token GET with typed query parameter coercion (limit=3, grade=SA)
     d1.resetCounter();

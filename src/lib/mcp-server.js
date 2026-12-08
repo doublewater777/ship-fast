@@ -11,6 +11,14 @@
  */
 
 import {
+  AI_PLAYBOOKS,
+  buildInstallableSkillMarkdown,
+  buildLlmsTxt,
+  callExpandedAiTool,
+  EXPANDED_AI_TOOL_NAMES,
+  EXPANDED_AI_TOOLS,
+} from "./ai-agent-tools.js";
+import {
   buildMethodologyPayload,
   CONFIDENCE_LEVELS,
   PROVENANCE_TIERS,
@@ -34,10 +42,10 @@ import {
 
 export const MCP_SERVER_INFO = {
   name: "shipfast-opportunity-radar",
-  version: "2.1.0",
-  title: "ShipFast iOS Venture Intelligence MCP",
+  version: "2.2.0",
+  title: "ShipFast iOS Venture Intelligence MCP & Zero-Token AI Open API",
   description:
-    "Auditable iOS App Store opportunity radar with Official Apple Search/Lookup/RSS/L5/Apple Ads data, transparent scoring formulas, 3-engine time-series anomalies, and direct Apple verification URLs.",
+    "24-tool auditable iOS App Store venture intelligence engine (Decision Conclusions x 29.4k Official ASA Terms & Live Apple SERP/App Probes x 6-Locale ASO, StoreKit 2 & ASA Execution Blueprints).",
 };
 
 export const MCP_PROTOCOL_VERSION = "2024-11-05";
@@ -274,6 +282,7 @@ export const MCP_TOOLS = [
       },
     },
   },
+  ...EXPANDED_AI_TOOLS,
 ];
 
 export const MCP_RESOURCES = [
@@ -282,6 +291,13 @@ export const MCP_RESOURCES = [
     name: "ShipFast Methodology, Formulas & Known Blind Spots",
     description:
       "Complete auditable specification of data lineage (L1-L5 + Apple Ads API), confidence rubric, win score, replicability S/A/B/D, MRR funnel model, and known limitations.",
+    mimeType: "application/json",
+  },
+  {
+    uri: "shipfast://playbooks",
+    name: "ShipFast Indie iOS Venture Playbooks & Multi-Tool AI Workflows",
+    description:
+      "Quantitative go/no-go thresholds, fake-blue-ocean trap detectors, 6-locale ASO rules, StoreKit 2 + $100 ASA validation SOPs, and 24-tool routing guides.",
     mimeType: "application/json",
   },
   {
@@ -628,6 +644,10 @@ export async function callMcpTool(rawName, args = {}, env) {
     };
   }
 
+  if (EXPANDED_AI_TOOL_NAMES.has(name)) {
+    return callExpandedAiTool(name, args, env);
+  }
+
   throw new Error(`Unknown MCP tool: ${name}`);
 }
 
@@ -716,6 +736,8 @@ export async function handleMcpJsonRpc(message, env) {
           getWorkerHealthData(env, cc).catch(() => null),
         ]);
         payload = buildMethodologyPayload(stats, health);
+      } else if (uri === "shipfast://playbooks") {
+        payload = { playbooks: AI_PLAYBOOKS };
       } else if (uri === "shipfast://stats") {
         const [stats, health] = await Promise.all([
           getStatsData(env, cc),
@@ -769,6 +791,24 @@ const OPENAPI_CORS_HEADERS = {
   "Access-Control-Expose-Headers": "X-Request-Id, X-Auth-Mode, X-Credits-Charged",
 };
 
+const LEGACY_TOOL_CATEGORY = {
+  shipfast_stats: "decision",
+  shipfast_search_tracks: "decision",
+  shipfast_inspect_track: "decision",
+  shipfast_track_precision: "decision",
+  shipfast_acquisitions: "decision",
+  shipfast_search_apps: "raw_and_live",
+  shipfast_app_trajectory: "raw_and_live",
+  shipfast_cross_verify_track: "raw_and_live",
+  shipfast_anomalies: "raw_and_live",
+  shipfast_movers: "raw_and_live",
+  shipfast_audit_methodology: "execution_and_knowledge",
+};
+
+export function getToolCategory(toolDef) {
+  return toolDef?.category || LEGACY_TOOL_CATEGORY[toolDef?.name] || "decision";
+}
+
 function shortToolName(mcpName) {
   return String(mcpName || "").replace(/^shipfast_/, "");
 }
@@ -777,15 +817,28 @@ function sampleQueryForTool(shortName) {
   const samples = {
     stats: "?country=US",
     search_tracks: "?grade=SA&sort=asa_desc&limit=5",
+    find_golden_wedges: "?max_difficulty=45&min_breakeven_cpt=1.2&limit=10",
     inspect_track: "?keyword=time+card+calculator",
-    audit_methodology: "?country=US",
-    anomalies: "?days=30&limit=10",
-    movers: "?days=30&limit=10",
+    track_precision: "?keyword=teleprompter+for+shorts&cpt_usd=1.05",
+    track_arena: "?keyword=time+card+calculator&days=30",
+    compare_tracks: "?keywords=estimate+maker+for+contractors,teleprompter+for+shorts,land+area+measure",
+    pain_clusters: "?keyword=time+card+calculator",
     acquisitions: "?strategy=all&limit=10",
+    developer_empires: "?min_apps=3&limit=10",
+    asa_keywords: "?country=US&min_sp=45&exclude_brands=true&q=calculator&limit=20",
+    live_apple_serp: "?keyword=lawn+care+estimator&country=US",
+    live_app_probe: "?app=1468530190&country=US",
     search_apps: "?q=Work+Hours&limit=5",
     app_trajectory: "?app_id=1468530190&days=30",
-    track_precision: "?keyword=time+card+calculator&cpt_usd=1.35",
+    compare_apps: "?app_ids=1468530190,1043337259",
     cross_verify_track: "?keyword=time+card+calculator",
+    anomalies: "?days=30&limit=10",
+    movers: "?days=30&limit=10",
+    execution_blueprint: "?keyword=teleprompter+for+shorts",
+    venture_memo: "?keyword=estimate+maker+for+contractors",
+    portfolio_simulator: "?auto_count=5&horizon_months=12",
+    audit_methodology: "?country=US",
+    decision_playbook: "?topic=all",
   };
   return samples[shortName] || "";
 }
@@ -814,32 +867,49 @@ export function coerceToolArgsFromSearchParams(toolDef, searchParams) {
   return out;
 }
 
-export function buildOpenApiToolsCatalog(origin) {
+export function buildOpenApiToolsCatalog(origin, categoryFilter = "") {
   const cleanOrigin = String(origin || "").replace(/\/+$/, "");
+  const catNorm = String(categoryFilter || "").trim().toLowerCase();
+  const taggedAll = MCP_TOOLS.map((t) => ({ ...t, category: getToolCategory(t) }));
+  const activeTools =
+    catNorm && catNorm !== "all"
+      ? taggedAll.filter((t) => t.category === catNorm)
+      : taggedAll;
+
+  const categoriesSummary = {
+    decision: taggedAll.filter((t) => t.category === "decision").length,
+    raw_and_live: taggedAll.filter((t) => t.category === "raw_and_live").length,
+    execution_and_knowledge: taggedAll.filter((t) => t.category === "execution_and_knowledge").length,
+  };
+
   return {
     ok: true,
     api_version: "v1",
-    architecture: "OPEN_API_HTTP x MCP x CLI x SKILLS",
+    architecture: "DECISION_CONCLUSIONS x RAW_AND_LIVE_PROBES x EXECUTION_AND_PLAYBOOKS",
     auth_mode: "public_zero_token",
     token_required: false,
     credits_charged: 0,
     server: MCP_SERVER_INFO,
+    categories_summary: categoriesSummary,
     endpoints: {
       tools_catalog: `${cleanOrigin}/api/v1/tools`,
+      llms_txt: `${cleanOrigin}/llms.txt`,
+      installable_skill_md: `${cleanOrigin}/api/v1/skill.md`,
       batch_rpc: `${cleanOrigin}/api/v1/batch`,
       openapi_3_1_spec: `${cleanOrigin}/api/openapi.json`,
       agent_function_kit_openai: `${cleanOrigin}/api/v1/agent-kit?format=openai`,
       agent_function_kit_anthropic: `${cleanOrigin}/api/v1/agent-kit?format=anthropic`,
       mcp_jsonrpc: `${cleanOrigin}/api/mcp`,
     },
-    total_tools: MCP_TOOLS.length,
-    tools: MCP_TOOLS.map((t) => {
+    total_tools: activeTools.length,
+    tools: activeTools.map((t) => {
       const sName = shortToolName(t.name);
       const endpoint = `${cleanOrigin}/api/v1/${sName}`;
       const qs = sampleQueryForTool(sName);
       return {
         tool: sName,
         mcp_name: t.name,
+        category: t.category,
         description: t.description,
         auth_required: false,
         methods: ["GET", "POST"],
@@ -847,8 +917,8 @@ export function buildOpenApiToolsCatalog(origin) {
         alias_endpoint: `${cleanOrigin}/api/v1/${t.name}`,
         required_params: t.inputSchema?.required || [],
         input_schema: t.inputSchema,
-        curl_get_example: `curl -s "${endpoint}${qs}"`,
-        curl_post_example: `curl -s -X POST "${endpoint}" -H "Content-Type: application/json" -d '{}'`,
+        curl_get_example: `curl -s "${endpoint}${qs}&raw=1"`.replace("?&", "?"),
+        curl_post_example: `curl -s -X POST "${endpoint}?raw=1" -H "Content-Type: application/json" -d '{}'`,
       };
     }),
   };
@@ -860,6 +930,7 @@ export function buildOpenApi31Spec(origin) {
 
   for (const t of MCP_TOOLS) {
     const sName = shortToolName(t.name);
+    const cat = getToolCategory(t);
     const props = t.inputSchema?.properties || {};
     const reqSet = new Set(t.inputSchema?.required || []);
     const queryParams = Object.entries(props).map(([pName, pSpec]) => ({
@@ -877,6 +948,7 @@ export function buildOpenApi31Spec(origin) {
     paths[`/api/v1/${sName}`] = {
       get: {
         operationId: `get_${sName}`,
+        tags: [cat],
         summary: `${sName} (Zero-Token HTTP GET)`,
         description: t.description,
         security: [],
@@ -890,6 +962,7 @@ export function buildOpenApi31Spec(origin) {
       },
       post: {
         operationId: sName,
+        tags: [cat],
         summary: `${sName} (Zero-Token HTTP POST JSON)`,
         description: t.description,
         security: [],
@@ -914,10 +987,10 @@ export function buildOpenApi31Spec(origin) {
   return {
     openapi: "3.1.0",
     info: {
-      title: "ShipFast iOS Opportunity Radar — Zero-Token Open HTTP API",
+      title: "ShipFast iOS Opportunity Radar — 24-Tool Zero-Token AI Open API",
       version: MCP_SERVER_INFO.version,
       description:
-        "Direct JSON-in / JSON-out HTTP REST interface sharing the exact 11-tool registry with ShipFast MCP. Zero Bearer token and zero credit deduction required for all read & simulation intelligence tools.",
+        "Direct JSON-in / JSON-out HTTP REST interface sharing the 24-tool registry (Decision Conclusions x 29.4k Official ASA Terms & Live Apple SERP/App Probes x 6-Locale ASO, StoreKit 2 & ASA Execution Blueprints) with ShipFast MCP. Zero Bearer token required.",
     },
     servers: [
       {
@@ -930,21 +1003,28 @@ export function buildOpenApi31Spec(origin) {
   };
 }
 
-export function buildAgentFunctionKit(origin, format = "openai") {
+export function buildAgentFunctionKit(origin, format = "openai", categoryFilter = "") {
   const cleanOrigin = String(origin || "").replace(/\/+$/, "");
   const fmt = String(format || "openai").toLowerCase();
+  const catNorm = String(categoryFilter || "").trim().toLowerCase();
+  const taggedAll = MCP_TOOLS.map((t) => ({ ...t, category: getToolCategory(t) }));
+  const active =
+    catNorm && catNorm !== "all"
+      ? taggedAll.filter((t) => t.category === catNorm)
+      : taggedAll;
+
   const tools =
     fmt === "anthropic"
-      ? MCP_TOOLS.map((t) => ({
+      ? active.map((t) => ({
           name: shortToolName(t.name),
-          description: t.description,
+          description: `[${t.category}] ${t.description}`,
           input_schema: t.inputSchema,
         }))
-      : MCP_TOOLS.map((t) => ({
+      : active.map((t) => ({
           type: "function",
           function: {
             name: shortToolName(t.name),
-            description: t.description,
+            description: `[${t.category}] ${t.description}`,
             parameters: t.inputSchema,
           },
         }));
@@ -954,11 +1034,12 @@ export function buildAgentFunctionKit(origin, format = "openai") {
     format: fmt === "anthropic" ? "anthropic_tools" : "openai_function_calling",
     auth_mode: "public_zero_token",
     token_required: false,
+    total_tools: tools.length,
     base_url: `${cleanOrigin}/api/v1`,
     tools,
     minimal_executor_js: [
       `async function callShipFastTool(toolName, args = {}) {`,
-      `  const res = await fetch("${cleanOrigin}/api/v1/" + toolName, {`,
+      `  const res = await fetch("${cleanOrigin}/api/v1/" + toolName + "?raw=1", {`,
       `    method: "POST",`,
       `    headers: { "Content-Type": "application/json" },`,
       `    body: JSON.stringify(args),`,
@@ -967,6 +1048,32 @@ export function buildAgentFunctionKit(origin, format = "openai") {
       `}`,
     ].join("\n"),
   };
+}
+
+export function buildLlmsTxtResponse(origin) {
+  const taggedAll = MCP_TOOLS.map((t) => ({ ...t, category: getToolCategory(t) }));
+  return new Response(buildLlmsTxt(origin, taggedAll), {
+    status: 200,
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Access-Control-Allow-Origin": "*",
+      "Cache-Control": "public, max-age=300",
+      "X-Auth-Mode": "public-zero-token",
+    },
+  });
+}
+
+export function buildSkillMarkdownResponse(origin) {
+  const taggedAll = MCP_TOOLS.map((t) => ({ ...t, category: getToolCategory(t) }));
+  return new Response(buildInstallableSkillMarkdown(origin, taggedAll), {
+    status: 200,
+    headers: {
+      "Content-Type": "text/markdown; charset=utf-8",
+      "Access-Control-Allow-Origin": "*",
+      "Cache-Control": "public, max-age=300",
+      "X-Auth-Mode": "public-zero-token",
+    },
+  });
 }
 
 function makeRequestId() {
@@ -1000,7 +1107,16 @@ export async function handleOpenApiHttpRequest(request, env, rawSubPath = "") {
     .replace(/^\/+|\/+$/g, "");
 
   if ((subPath === "" || subPath === "tools") && request.method === "GET") {
-    return openApiJsonResponse(buildOpenApiToolsCatalog(origin), 200, reqId, true);
+    const cat = url.searchParams.get("category") || "";
+    return openApiJsonResponse(buildOpenApiToolsCatalog(origin, cat), 200, reqId, true);
+  }
+
+  if (subPath === "llms.txt" && request.method === "GET") {
+    return buildLlmsTxtResponse(origin);
+  }
+
+  if ((subPath === "skill.md" || subPath === "SKILL.md") && request.method === "GET") {
+    return buildSkillMarkdownResponse(origin);
   }
 
   if (subPath === "openapi.json" && request.method === "GET") {
@@ -1009,7 +1125,8 @@ export async function handleOpenApiHttpRequest(request, env, rawSubPath = "") {
 
   if ((subPath === "agent-kit" || subPath === "agent_kit") && request.method === "GET") {
     const fmt = url.searchParams.get("format") || "openai";
-    return openApiJsonResponse(buildAgentFunctionKit(origin, fmt), 200, reqId, true);
+    const cat = url.searchParams.get("category") || "";
+    return openApiJsonResponse(buildAgentFunctionKit(origin, fmt, cat), 200, reqId, true);
   }
 
   if (subPath === "batch" && request.method === "POST") {

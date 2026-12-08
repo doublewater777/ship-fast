@@ -2681,7 +2681,7 @@ function parseDaysAgoJs(isoStr) {
   return Math.max(0, Math.floor((Date.now() - ms) / 86400000));
 }
 
-function normalizeAppleLookupRecordJs(raw, country = "US") {
+export function normalizeAppleLookupRecordJs(raw, country = "US") {
   if (!raw || (raw.wrapperType !== "software" && raw.kind !== "software")) return null;
   const aid = String(raw.trackId || "").trim();
   if (!aid) return null;
@@ -2853,19 +2853,26 @@ export async function fetchAppleMzStoreL5Data(appId, country = "US") {
   const appsHost = ["apps", "apple", "com"].join(".");
   const sf = STOREFRONT_HEADERS_JS[cc] || STOREFRONT_HEADERS_JS.US;
 
-  // 1. Primary fast geo-immune MZStore JSON endpoint
+  // 1. Primary fast geo-immune MZStore JSON endpoint (`apps.apple.com` avoids Cloudflare ASN 403 on `itunes.apple.com`)
   try {
-    const mzResp = await fetch(
-      `https://${itunesHost}/WebObjects/MZStore.woa/wa/viewSoftware?id=${aid}&mt=8`,
-      {
-        headers: {
-          "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) Safari/605.1.15",
-          "X-Apple-Store-Front": sf,
-          "Accept-Language": "en-US,en;q=0.9",
-        },
+    let mzResp = null;
+    for (const host of [appsHost, itunesHost]) {
+      const r = await fetch(
+        `https://${host}/WebObjects/MZStore.woa/wa/viewSoftware?id=${aid}&mt=8`,
+        {
+          headers: {
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) Safari/605.1.15",
+            "X-Apple-Store-Front": sf,
+            "Accept-Language": "en-US,en;q=0.9",
+          },
+        }
+      );
+      if (r.ok) {
+        mzResp = r;
+        break;
       }
-    );
-    if (mzResp.ok) {
+    }
+    if (mzResp && mzResp.ok) {
       const mzText = await mzResp.text();
       if (mzText.trim().startsWith("{")) {
         const payload = JSON.parse(mzText);
@@ -2984,7 +2991,7 @@ export async function fetchAppleMzStoreL5Data(appId, country = "US") {
   return null;
 }
 
-async function fetchAppleCustomerReviewsPageJs(appId, country = "US") {
+export async function fetchAppleCustomerReviewsPageJs(appId, country = "US") {
   const aid = String(appId || "").trim();
   const cc = String(country || "US").toLowerCase();
   const itunesHost = ["itunes", "apple", "com"].join(".");

@@ -7,6 +7,7 @@ import {
   MCP_RESOURCES,
   MCP_SERVER_INFO,
   MCP_TOOLS,
+  buildLlmsTxtResponse,
   handleMcpJsonRpc,
   handleOpenApiHttpRequest,
 } from "../src/lib/mcp-server.js";
@@ -42,6 +43,9 @@ export default {
     const country = (url.searchParams.get("country") || env.DEFAULT_COUNTRY || "US").toUpperCase();
 
     try {
+      if (path === "/llms.txt" && request.method === "GET") {
+        return buildLlmsTxtResponse(url.origin);
+      }
       if (path === "/api/openapi.json") {
         return handleOpenApiHttpRequest(request, env, "openapi.json");
       }
