@@ -10,12 +10,24 @@
 
 import {
   ASA_CONSUMER_GENRES,
+  ASA_TIER1_COUNTRIES,
   syncOfficialAsaPopularityToD1,
 } from "./asa-client.js";
 import {
   analyzeCompetitorGrowth,
   analyzeTrackReplicability,
 } from "./growth-attribution.js";
+import {
+  analyzeMultiCountryDemandArbitrage,
+  computeOrganicRankingDifficulty,
+  simulateAsaAcquisitionEconomics,
+} from "./market-precision.js";
+import {
+  buildCompetitorAdVerifyLinks,
+  probeGooglePlayCounterpart,
+  probeMetaAdLibraryOfficial,
+  probeRedditPublicIntent,
+} from "./orthogonal-signals.js";
 import {
   aggregateMarketEstimate,
   estimateAppRevenue,
@@ -246,6 +258,12 @@ function filterMasterDoneItems(masterItems, opts = {}) {
     out.sort((a, b) => Number(a.median_rating_count || 0) - Number(b.median_rating_count || 0) || Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0));
   } else if (sortBy === "median_ratings_desc") {
     out.sort((a, b) => Number(b.median_rating_count || 0) - Number(a.median_rating_count || 0) || Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0));
+  } else if (sortBy === "difficulty_asc") {
+    out.sort((a, b) => Number(a.organic_difficulty?.score ?? 99) - Number(b.organic_difficulty?.score ?? 99) || Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0));
+  } else if (sortBy === "difficulty_desc") {
+    out.sort((a, b) => Number(b.organic_difficulty?.score ?? 0) - Number(a.organic_difficulty?.score ?? 0) || Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0));
+  } else if (sortBy === "max_cpt_desc") {
+    out.sort((a, b) => Number(b.asa_economics?.outputs?.breakeven_cpt_usd || 0) - Number(a.asa_economics?.outputs?.breakeven_cpt_usd || 0) || Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0));
   } else {
     out.sort((a, b) => Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0) || Number(b.pain_target_count || 0) - Number(a.pain_target_count || 0));
   }
@@ -612,7 +630,9 @@ export async function ensureD1Schema(rawEnv) {
   }
   if (_schemaReady) return env;
   try {
-    await env.DB.prepare("SELECT asa_popularity FROM keyword_tasks LIMIT 1").first();
+    await env.DB.prepare(
+      "SELECT asa_popularity, asa_trend_json, asa_multi_country_json, external_signals_json FROM keyword_tasks LIMIT 1"
+    ).first();
     try {
       await env.DB.batch(SYSTEM_V4_TABLE_AND_INDEX_STMTS.map((s) => env.DB.prepare(s)));
     } catch (ddlErr) {
@@ -633,17 +653,25 @@ export async function ensureD1Schema(rawEnv) {
   } catch (err) {
     const msg = String(err?.message || err || "");
     if (msg.includes("no such column")) {
+      for (const alterSql of [
+        "ALTER TABLE keyword_tasks ADD COLUMN asa_popularity INTEGER",
+        "ALTER TABLE keyword_tasks ADD COLUMN asa_popularity_in_genre INTEGER",
+        "ALTER TABLE keyword_tasks ADD COLUMN asa_rank_in_genre INTEGER",
+        "ALTER TABLE keyword_tasks ADD COLUMN asa_genre TEXT",
+        "ALTER TABLE keyword_tasks ADD COLUMN asa_popularity_source TEXT",
+        "ALTER TABLE keyword_tasks ADD COLUMN asa_fetched_at TEXT",
+        "ALTER TABLE keyword_tasks ADD COLUMN asa_trend_json TEXT",
+        "ALTER TABLE keyword_tasks ADD COLUMN asa_multi_country_json TEXT",
+        "ALTER TABLE keyword_tasks ADD COLUMN external_signals_json TEXT",
+        "ALTER TABLE keyword_hints ADD COLUMN asa_popularity INTEGER",
+        "ALTER TABLE apps ADD COLUMN cross_platform_json TEXT",
+      ]) {
+        await env.DB.prepare(alterSql).run().catch(() => {});
+      }
       await env.DB.batch([
-        env.DB.prepare("ALTER TABLE keyword_tasks ADD COLUMN asa_popularity INTEGER"),
-        env.DB.prepare("ALTER TABLE keyword_tasks ADD COLUMN asa_popularity_in_genre INTEGER"),
-        env.DB.prepare("ALTER TABLE keyword_tasks ADD COLUMN asa_rank_in_genre INTEGER"),
-        env.DB.prepare("ALTER TABLE keyword_tasks ADD COLUMN asa_genre TEXT"),
-        env.DB.prepare("ALTER TABLE keyword_tasks ADD COLUMN asa_popularity_source TEXT"),
-        env.DB.prepare("ALTER TABLE keyword_tasks ADD COLUMN asa_fetched_at TEXT"),
-        env.DB.prepare("ALTER TABLE keyword_hints ADD COLUMN asa_popularity INTEGER"),
         env.DB.prepare("CREATE TABLE IF NOT EXISTS asa_search_terms (country TEXT NOT NULL, genre TEXT NOT NULL, search_term TEXT NOT NULL, popularity_1_100 INTEGER NOT NULL, popularity_in_genre INTEGER, rank_in_genre INTEGER, popularity_1_5 INTEGER, period_start TEXT, raw_json TEXT, captured_at TEXT NOT NULL, PRIMARY KEY (country, genre, search_term))"),
         ...SYSTEM_V4_TABLE_AND_INDEX_STMTS.map((s) => env.DB.prepare(s)),
-      ]);
+      ]).catch(() => {});
       _schemaReady = true;
       return env;
     }
@@ -919,6 +947,7 @@ export async function getOpportunitiesData(rawEnv, opts = {}) {
             max_monthly_reviews, signal_types_json, opportunity_score,
             score_breakdown_json, asa_popularity, asa_popularity_in_genre,
             asa_rank_in_genre, asa_genre, asa_popularity_source, asa_fetched_at,
+            asa_trend_json, asa_multi_country_json, external_signals_json,
             has_raw_hints, has_raw_search, updated_at
      FROM keyword_tasks t
      WHERE ${where.join(" AND ")}
@@ -1140,12 +1169,17 @@ export async function getOpportunitiesData(rawEnv, opts = {}) {
         }) || null;
       if (matchedComp) item.matched_competitor = matchedComp;
     }
+    item.asa_trend = parseJsonCol(item.asa_trend_json, null);
+    item.asa_multi_country = parseJsonCol(item.asa_multi_country_json, null);
+    item.external_signals = parseJsonCol(item.external_signals_json, null);
     item.market_estimate = aggregateMarketEstimate(item.top_competitors);
     item.replicability = analyzeTrackReplicability(
       item,
       item.top_competitors,
       revSignalsByApp
     );
+    item.organic_difficulty = computeOrganicRankingDifficulty(item, item.top_competitors);
+    item.asa_economics = simulateAsaAcquisitionEconomics(item, item.top_competitors);
     item.featured_pain_quote = featuredQuote;
     item.missing_locales_hint = missingUnion.slice(0, 5);
     item.cursor_brief_preview = buildCursorContextMarkdown(
@@ -1210,6 +1244,27 @@ export async function getOpportunitiesData(rawEnv, opts = {}) {
       (a, b) =>
         Number(b.market_estimate?.monthly_downloads_mid || 0) -
           Number(a.market_estimate?.monthly_downloads_mid || 0) ||
+        Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0)
+    );
+  } else if (sortBy === "difficulty_asc") {
+    filteredItems.sort(
+      (a, b) =>
+        Number(a.organic_difficulty?.score ?? 99) -
+          Number(b.organic_difficulty?.score ?? 99) ||
+        Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0)
+    );
+  } else if (sortBy === "difficulty_desc") {
+    filteredItems.sort(
+      (a, b) =>
+        Number(b.organic_difficulty?.score ?? 0) -
+          Number(a.organic_difficulty?.score ?? 0) ||
+        Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0)
+    );
+  } else if (sortBy === "max_cpt_desc") {
+    filteredItems.sort(
+      (a, b) =>
+        Number(b.asa_economics?.outputs?.breakeven_cpt_usd || 0) -
+          Number(a.asa_economics?.outputs?.breakeven_cpt_usd || 0) ||
         Number(b.opportunity_score || 0) - Number(a.opportunity_score || 0)
     );
   }
@@ -1440,7 +1495,11 @@ export async function getOpportunityDetailData(rawEnv, keyword, country = "US") 
     };
   });
 
-  for (const c of competitors) {
+  for (let idx = 0; idx < competitors.length; idx += 1) {
+    const c = competitors[idx];
+    const rawRow = rankedApps[idx] || {};
+    c.cross_platform = parseJsonCol(rawRow.cross_platform_json, null);
+    c.ad_verify_links = buildCompetitorAdVerifyLinks(c.name, c.seller_name, cc);
     c.revenue_estimate = estimateAppRevenue(c);
     c.growth_attribution = analyzeCompetitorGrowth(
       c,
@@ -1449,12 +1508,22 @@ export async function getOpportunityDetailData(rawEnv, keyword, country = "US") 
     );
   }
 
+  task.asa_trend = parseJsonCol(task.asa_trend_json, null);
+  task.asa_multi_country = parseJsonCol(task.asa_multi_country_json, null);
+  task.external_signals = parseJsonCol(task.external_signals_json, null);
   task.competitors = competitors;
   task.market_estimate = aggregateMarketEstimate(competitors);
   task.replicability = analyzeTrackReplicability(task, competitors);
+  task.organic_difficulty = computeOrganicRankingDifficulty(task, competitors);
+  task.asa_economics = simulateAsaAcquisitionEconomics(task, competitors);
+  task.multi_country_arbitrage = analyzeMultiCountryDemandArbitrage(
+    task,
+    competitors,
+    task.asa_multi_country
+  );
   task.all_pain_quotes = allQuotes;
   const baseBrief = buildCursorContextMarkdown(task, competitors, allQuotes);
-  task.cursor_context_markdown = `${baseBrief}\n\n## 竞品起量归因与可跟进性判定 (Growth Attribution & Replicability)\n- **跟进红绿灯评级**: ${task.replicability.verdict_label}（可复制评分 ${task.replicability.score}/100）\n- **赛道起量真相**: ${task.replicability.how_they_grew_summary}\n- **推荐跟进姿势**: ${task.replicability.follow_playbook}\n- **流量结构配比**: ${(task.replicability.channel_mix || []).map((m) => `${m.shortLabel} ${m.pct}%`).join(" · ")}\n`;
+  task.cursor_context_markdown = `${baseBrief}\n\n## 竞品起量归因、自然排名难度与 ASA 买量红线 (Precision Intelligence V5)\n- **跟进红绿灯评级**: ${task.replicability.verdict_label}（可复制评分 ${task.replicability.score}/100）\n- **自然排名难度 (0-100)**: ${task.organic_difficulty.score}/100 (${task.organic_difficulty.label}) — ${task.organic_difficulty.summary}\n- **ASA 买量盈亏红线**: 盈亏平衡 CPT $${task.asa_economics.outputs.breakeven_cpt_usd} · 3x安全 CPT $${task.asa_economics.outputs.safe_3x_cpt_usd} · ${task.asa_economics.outputs.feasibility_label}\n- **赛道起量真相**: ${task.replicability.how_they_grew_summary}\n- **推荐跟进姿势**: ${task.replicability.follow_playbook}\n- **流量结构配比**: ${(task.replicability.channel_mix || []).map((m) => `${m.shortLabel} ${m.pct}%`).join(" · ")}\n`;
   return task;
 }
 
@@ -5198,4 +5267,129 @@ export async function searchAppsData(rawEnv, opts = {}) {
   };
   return setIsolateCache(cacheKey, out, shouldFetchLive ? 60_000 : 180_000);
 }
+
+/**
+ * Live On-Demand Orthogonal Cross-Verification for a Track (Google Play Official Install Brackets
+ * + Public Reddit Pain/Intent Threads + Optional Meta Ad Library Graph API).
+ */
+export async function crossVerifyTrackAtEdge(rawEnv, keyword, country = "US") {
+  const env = await ensureD1Schema(rawEnv);
+  invalidateRadarCache(env);
+  const cc = String(country || env.DEFAULT_COUNTRY || "US").toUpperCase();
+  const kwClean = String(keyword || "").trim().toLowerCase();
+  if (!kwClean) throw new Error("Missing keyword");
+  const nowIso = new Date().toISOString();
+
+  const [taskRow, rankedRes] = await Promise.all([
+    env.DB.prepare("SELECT keyword, external_signals_json FROM keyword_tasks WHERE keyword = ? AND country = ?")
+      .bind(kwClean, cc)
+      .first(),
+    env.DB.prepare(
+      `SELECT r.search_rank, a.app_id, a.bundle_id, a.name, a.seller_name, a.rating_count, a.age_days,
+              a.download_price, a.has_iap_badge, a.iap_tiers_json, a.est_monthly_written_reviews, a.best_chart_rank, a.best_chart_type
+       FROM keyword_app_rankings r
+       JOIN apps a ON a.app_id = r.app_id AND a.country = r.country
+       WHERE r.keyword = ? AND r.country = ?
+       ORDER BY r.search_rank ASC
+       LIMIT 5`
+    )
+      .bind(kwClean, cc)
+      .all(),
+  ]);
+
+  if (!taskRow) {
+    const notFound = new Error(`Track not found: ${kwClean}`);
+    notFound.httpStatus = 404;
+    throw notFound;
+  }
+
+  const topApps = (rankedRes.results || []).map((a) => {
+    const parsed = {
+      ...a,
+      app_id: String(a.app_id),
+      has_iap_badge: Boolean(a.has_iap_badge),
+      iap_tiers: parseJsonCol(a.iap_tiers_json, []),
+    };
+    parsed.revenue_estimate = estimateAppRevenue(parsed);
+    return parsed;
+  });
+
+  const [redditSignal, appVerifications] = await Promise.all([
+    probeRedditPublicIntent(
+      kwClean,
+      env.REDDIT_USER_AGENT || "ShipFastOpportunityRadar/2.0"
+    ),
+    Promise.all(
+      topApps.map(async (app) => {
+        const [gp, meta] = await Promise.all([
+          probeGooglePlayCounterpart(app),
+          probeMetaAdLibraryOfficial(
+            app.name,
+            env.META_AD_LIBRARY_ACCESS_TOKEN || "",
+            cc
+          ),
+        ]);
+        const crossPayload = {
+          ...gp,
+          meta_ads:
+            meta.configured && !meta.error
+              ? {
+                  active_ads_count: meta.active_ads_count,
+                  oldest_active_days: meta.oldest_active_days,
+                  top_page_name: meta.top_page_name,
+                  paid_ua_verdict: meta.paid_ua_verdict,
+                }
+              : null,
+          ad_verify_links: {
+            meta_ad_library_url: meta.meta_ad_library_url,
+            tiktok_creative_center_url: meta.tiktok_creative_center_url,
+            google_play_search_url: meta.google_play_search_url,
+          },
+          checked_at: nowIso,
+        };
+        return { app_id: app.app_id, name: app.name, rank: app.search_rank, cross_platform: crossPayload };
+      })
+    ),
+  ]);
+
+  const prevExt = parseJsonCol(taskRow.external_signals_json, {}) || {};
+  const mergedExt = {
+    ...prevExt,
+    ...(redditSignal
+      ? {
+          reddit_threads_12m: redditSignal.threads_found_12m,
+          reddit_comments_sample: redditSignal.total_comments_sample,
+          reddit_top_thread: redditSignal.top_thread,
+          reddit_checked_at: redditSignal.checked_at,
+        }
+      : {}),
+    cross_verified_at: nowIso,
+  };
+
+  const stmts = [
+    env.DB.prepare(
+      "UPDATE keyword_tasks SET external_signals_json = ?, updated_at = ? WHERE keyword = ? AND country = ?"
+    ).bind(JSON.stringify(mergedExt), nowIso, kwClean, cc),
+  ];
+  for (const v of appVerifications) {
+    stmts.push(
+      env.DB.prepare(
+        "UPDATE apps SET cross_platform_json = ?, updated_at = ? WHERE app_id = ? AND country = ?"
+      ).bind(JSON.stringify(v.cross_platform), nowIso, v.app_id, cc)
+    );
+  }
+  await env.DB.batch(stmts);
+
+  return {
+    ok: true,
+    keyword: kwClean,
+    country: cc,
+    external_signals: mergedExt,
+    competitors_verified: appVerifications,
+    google_play_matched_count: appVerifications.filter((x) => x.cross_platform?.matched).length,
+    verified_at: nowIso,
+  };
+}
+
+export { ASA_TIER1_COUNTRIES };
 

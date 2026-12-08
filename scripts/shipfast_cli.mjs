@@ -24,6 +24,9 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import {
+  simulateAsaAcquisitionEconomics,
+} from "../src/lib/market-precision.js";
+import {
   getAcquisitionTargetsData,
   getAnomaliesData,
   getAppTrajectoryDetail,
@@ -107,6 +110,9 @@ function openD1CompatEnv(country = "US") {
     ["asa_genre", "TEXT"],
     ["asa_popularity_source", "TEXT"],
     ["asa_fetched_at", "TEXT"],
+    ["asa_trend_json", "TEXT"],
+    ["asa_multi_country_json", "TEXT"],
+    ["external_signals_json", "TEXT"],
   ]) {
     if (!ktCols.has(col)) db.exec(`ALTER TABLE keyword_tasks ADD COLUMN ${col} ${typ}`);
   }
@@ -118,6 +124,7 @@ function openD1CompatEnv(country = "US") {
     ["r2_lookup_key", "TEXT"],
     ["r2_chart_key", "TEXT"],
     ["r2_web_key", "TEXT"],
+    ["cross_platform_json", "TEXT"],
   ]) {
     if (!appCols.has(col)) db.exec(`ALTER TABLE apps ADD COLUMN ${col} ${typ}`);
   }
@@ -248,8 +255,14 @@ Commands:
   history <app_id> [--days 30]   Single competitor 360° dossier + 30d dual-axis trajectory
   portfolio [--auto 5 | --keywords "kw1,kw2"] [--months 12|18|24] [--md]
                                  Multi-app capital allocator simulation & LP IC memorandum
-  asa-sync [--country US] [--verbose]
-                                 Sync Official Apple Ads Search Popularity (SP 1-100) using .env credentials
+  precision <keyword> [--cpt <usd>] [--cr <pct>] [--conv <pct>] [--ltv <usd>] [--md]
+                                 15m ASA trend + 4-country SP + Organic Difficulty (0-100) + ASA CPT/CAC/ROAS + Cross-Platform
+  orthogonal [--grade SA] [--max-tracks 120] [--max-apps 400] [--seo-url <cf_worker_url>] [--astro-csv <file>]
+                                 Sync Google Play official install brackets, Reddit threads, Meta Ads, CF/WebCafe SEO & long-tail SP
+  http [tool|tools|openapi.json|agent-kit] [--url <worker_url>] [--<param> <val>]
+                                 Zero-Token HTTP Open API client calling /api/v1/<tool> on your Cloudflare Worker
+  asa-sync [--months 15] [--countries US,GB,DE,JP] [--verbose]
+                                 Sync Official Apple Ads 15-month trends & 4-country Search Popularity (SP 1-100)
   asa-discover [--top 35] [--scan-limit 15] [--min-sp 52] [--dry-run]
                                  Reverse-discover high-SP non-brand utility tracks from 7,500 official ASA terms
   l5-backfill [--asa-only] [--keywords "kw1,kw2"] [--top-n 6] [--force]
@@ -275,11 +288,72 @@ async function main() {
 
   if (cmd === "asa-sync") {
     const extra = ["--country", country];
+    if (flags.months) extra.push("--months", String(flags.months));
+    if (flags.countries) extra.push("--countries", String(flags.countries));
     if (flags.verbose) extra.push("--verbose");
+    if (flags.push) extra.push("--push");
     if (flags["push-url"]) extra.push("--push-url", String(flags["push-url"]));
     const res = spawnSync(
       process.execPath,
       [path.join(__dirname, "sync_asa_popularity.mjs"), ...extra],
+      { stdio: "inherit", cwd: REPO_ROOT }
+    );
+    process.exit(res.status ?? 0);
+  }
+
+  if (cmd === "http") {
+    const targetTool = rest[0] || "tools";
+    let baseUrl = String(flags.url || process.env.RADAR_WORKER_URL || "").trim();
+    if (!baseUrl) {
+      const envPath = path.join(REPO_ROOT, ".env");
+      if (fs.existsSync(envPath)) {
+        const m = fs.readFileSync(envPath, "utf8").match(/^RADAR_WORKER_URL\s*=\s*(.+)$/m);
+        if (m) baseUrl = m[1].trim().replace(/^['"]|['"]$/g, "");
+      }
+    }
+    baseUrl = (baseUrl || "https://ship-fast-radar.panyang20020203.workers.dev").replace(/\/+$/, "");
+    const isDiscovery = ["tools", "openapi.json", "agent-kit", "agent_kit"].includes(targetTool);
+    const endpoint =
+      targetTool === "openapi.json"
+        ? `${baseUrl}/api/openapi.json`
+        : `${baseUrl}/api/v1/${targetTool}`;
+    const bodyArgs = {};
+    for (const [k, v] of Object.entries(flags)) {
+      if (["url", "get", "raw", "pretty"].includes(k)) continue;
+      bodyArgs[k.replace(/-/g, "_")] = v;
+    }
+    const useGet = isDiscovery || Boolean(flags.get) || Object.keys(bodyArgs).length === 0;
+    const reqUrl = new URL(endpoint);
+    if (flags.raw) reqUrl.searchParams.set("raw", "1");
+    if (useGet) {
+      for (const [k, v] of Object.entries(bodyArgs)) {
+        reqUrl.searchParams.set(k, String(v));
+      }
+    }
+    const resp = await fetch(reqUrl.toString(), {
+      method: useGet ? "GET" : "POST",
+      headers: useGet ? { Accept: "application/json" } : { "Content-Type": "application/json", Accept: "application/json" },
+      body: useGet ? undefined : JSON.stringify(bodyArgs),
+    });
+    const json = await resp.json().catch(async () => ({ status: resp.status, text: await resp.text() }));
+    console.log(JSON.stringify(json, null, 2));
+    return;
+  }
+
+  if (cmd === "orthogonal") {
+    const extra = ["--country", country];
+    if (flags.grade) extra.push("--grade", String(flags.grade));
+    if (flags.concurrency) extra.push("--concurrency", String(flags.concurrency));
+    if (flags["max-tracks"]) extra.push("--max-tracks", String(flags["max-tracks"]));
+    if (flags["max-apps"]) extra.push("--max-apps", String(flags["max-apps"]));
+    if (flags["astro-csv"]) extra.push("--astro-csv", String(flags["astro-csv"]));
+    if (flags["seo-url"]) extra.push("--seo-url", String(flags["seo-url"]));
+    if (flags["webcafe-live"]) extra.push("--webcafe-live");
+    if (flags.force) extra.push("--force");
+    if (flags.push) extra.push("--push");
+    const res = spawnSync(
+      process.execPath,
+      [path.join(__dirname, "sync_orthogonal_signals.mjs"), ...extra],
       { stdio: "inherit", cwd: REPO_ROOT }
     );
     process.exit(res.status ?? 0);
@@ -669,6 +743,49 @@ async function main() {
             2
           )
         );
+      }
+      return;
+    }
+
+    if (cmd === "precision") {
+      const kw = rest.join(" ").trim() || String(flags.keyword || "").trim();
+      if (!kw) throw new Error("Usage: shipfast precision <keyword> [--cpt 1.65] [--cr 52] [--conv 3.0] [--ltv 24] [--md]");
+      const detail = await getOpportunityDetailData(env, kw, country);
+      if (!detail) throw new Error(`Track not found: ${kw}`);
+      const overrides = {};
+      if (flags.cpt !== undefined) overrides.cptUsd = Number(flags.cpt);
+      if (flags.cr !== undefined) overrides.tapToInstallPct = Number(flags.cr);
+      if (flags.conv !== undefined) overrides.downloadToPaidPct = Number(flags.conv);
+      if (flags.ltv !== undefined) overrides.netLtvUsd = Number(flags.ltv);
+      const econ = Object.keys(overrides).length > 0
+        ? simulateAsaAcquisitionEconomics(detail, detail.competitors, overrides)
+        : detail.asa_economics;
+      const payload = {
+        keyword: detail.keyword,
+        category: detail.category,
+        official_asa_sp: detail.asa_popularity ?? null,
+        asa_15m_trend: detail.asa_trend || null,
+        multi_country_arbitrage: detail.multi_country_arbitrage || [],
+        organic_difficulty: detail.organic_difficulty,
+        asa_economics: econ,
+        external_signals: detail.external_signals || null,
+        top5_cross_platform: (detail.competitors || []).slice(0, 5).map((c) => ({
+          rank: c.rank,
+          name: c.name,
+          ios_ratings: c.rating_count,
+          cross_platform: c.cross_platform || null,
+        })),
+      };
+      if (asMd) {
+        const d = payload.organic_difficulty;
+        const t = payload.asa_15m_trend;
+        console.log(`# V5 Precision Intelligence: ${detail.keyword} (${detail.category})`);
+        console.log(`- **🍏 Official ASA SP**: ${payload.official_asa_sp ?? "<Top500"} | **15m Trend**: ${t ? `${t.label} (${t.summary})` : "待拉取多月序列"}`);
+        console.log(`- **🎯 Organic Ranking Difficulty**: **${d.score}/100** (${d.label}) — ${d.summary}`);
+        console.log(`- **💰 ASA Unit Economics**: CPT $${econ.inputs.cpt_usd} (CR ${econ.inputs.tap_to_install_pct}%) -> Download CPA **$${econ.inputs.cpa_download_usd}** | Paid CAC **$${econ.outputs.paid_user_cac_usd}** vs Net LTV **$${econ.inputs.net_ltv_usd}** -> ROAS **${econ.outputs.roas_multiple}x** | Breakeven CPT **$${econ.outputs.breakeven_cpt_usd}** (3x Safe **$${econ.outputs.safe_3x_cpt_usd}**)`);
+        console.log(`- **📊 Feasibility**: ${econ.outputs.feasibility_label}`);
+      } else {
+        console.log(JSON.stringify(payload, null, 2));
       }
       return;
     }

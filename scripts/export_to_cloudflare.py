@@ -141,6 +141,7 @@ def export_bundle(
             "has_raw_hints", "has_raw_search", "r2_hints_key", "r2_search_key",
             "asa_popularity", "asa_popularity_in_genre", "asa_rank_in_genre",
             "asa_genre", "asa_popularity_source", "asa_fetched_at",
+            "asa_trend_json", "asa_multi_country_json", "external_signals_json",
             "updated_at", "completed_at",
         ]
         kt_rows = conn.execute("SELECT * FROM keyword_tasks").fetchall()
@@ -171,6 +172,9 @@ def export_bundle(
                 "asa_genre",
                 "asa_popularity_source",
                 "asa_fetched_at",
+                "asa_trend_json",
+                "asa_multi_country_json",
+                "external_signals_json",
             ):
                 if asa_col not in src_kt_cols:
                     d[asa_col] = None
@@ -204,6 +208,7 @@ def export_bundle(
             "low_star_sample_count", "best_chart_rank", "best_chart_type",
             "has_raw_lookup", "has_raw_chart", "has_raw_web",
             "r2_lookup_key", "r2_chart_key", "r2_web_key",
+            "cross_platform_json",
             "deep_fetched_at", "web_fetched_at", "updated_at",
         ]
         if max_apps:

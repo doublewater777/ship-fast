@@ -15,7 +15,10 @@ export interface AdminTokenDialogProps {
 const SHORTCUT_LIST = [
   { keys: "⌘ + K", desc: "打开全局快搜面板（搜 5,614+ App / 赛道 / 粘贴 App Store 链接）" },
   { keys: "/", desc: "一键聚焦顶部双通道搜索框" },
-  { keys: "Alt + 1..7", desc: "秒切七大核心工作台视图（矩阵表 / 卡片 / 应用库 / 异动 / 并购 / 帝国 / 沙盘）" },
+  { keys: "J / K", desc: "在投研矩阵表中上下切换高亮行（抽屉打开时自动翻阅上一条/下一条赛道）" },
+  { keys: "Enter", desc: "立即滑出当前高亮赛道的 360° 全维解剖抽屉" },
+  { keys: "P / S", desc: "将当前高亮赛道一键加入同屏 PK 对比篮 (P) 或立项组合池 (S)" },
+  { keys: "Alt + 1..6", desc: "秒切六大核心工作台模块（赛道雷达 / 应用库 / 异动 / 并购 / 帝国 / 沙盘）" },
   { keys: "?", desc: "打开快捷键与云端写入鉴权面板" },
   { keys: "ESC", desc: "关闭当前抽屉、弹窗或命令面板" },
 ];

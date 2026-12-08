@@ -24,14 +24,22 @@ export function ReplicabilityBadge({
   const g = replicability.grade || "B";
   const variant =
     g === "S" || g === "A" ? "emerald" : g === "B" ? "amber" : "rose";
-  const shortText =
+  const gradeChipClass =
     g === "S"
-      ? "🟢 S级 · P0优先调研"
+      ? "bg-emerald-500 text-white dark:text-slate-950"
       : g === "A"
-        ? "🟢 A级 · P1推荐调研"
+        ? "bg-emerald-500/80 text-white dark:text-slate-950"
         : g === "B"
-          ? "🟡 B级 · P2需验证"
-          : "🔴 D级 · 暂缓/高风险";
+          ? "bg-amber-500 text-white dark:text-slate-950"
+          : "bg-rose-500 text-white";
+  const shortLabel =
+    g === "S"
+      ? "P0 优先"
+      : g === "A"
+        ? "P1 推荐"
+        : g === "B"
+          ? "需验证"
+          : "高风险";
 
   const mix = Array.isArray(replicability.channel_mix)
     ? replicability.channel_mix
@@ -82,11 +90,22 @@ export function ReplicabilityBadge({
       <Badge
         variant={variant}
         className={cn(
-          "font-medium whitespace-nowrap",
-          compact ? "px-1.5 py-0 text-[10px]" : "text-[11px]"
+          "font-medium whitespace-nowrap gap-1",
+          compact ? "pl-0.5 pr-1.5 py-0.5 text-[10px]" : "pl-1 pr-2 py-0.5 text-[11px]"
         )}
       >
-        {compact ? shortText : `${replicability.verdict_label} (${replicability.score}分)`}
+        <span
+          className={cn(
+            "inline-flex items-center justify-center rounded font-mono font-bold leading-none",
+            compact ? "size-3.5 text-[9.5px]" : "size-4 text-[10px]",
+            gradeChipClass
+          )}
+        >
+          {g}
+        </span>
+        <span>
+          {compact ? shortLabel : `${replicability.verdict_label} (${replicability.score}分)`}
+        </span>
       </Badge>
     </MetricAuditTooltip>
   );

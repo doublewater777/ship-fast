@@ -9,14 +9,15 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
 import {
   Activity,
-  AlertTriangle,
   ArrowDown,
   ArrowUp,
   ArrowUpRight,
   BookOpen,
   Briefcase,
   Building2,
-  Camera,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
   Command,
   Copy,
   Cpu,
@@ -24,11 +25,14 @@ import {
   Download,
   ExternalLink,
   FileSpreadsheet,
+  Flame,
+  Gem,
   Globe2,
   KeyRound,
-  Layers,
-  Loader2,
+  LayoutGrid,
+  Menu,
   PanelLeft,
+  Radar,
   Radio,
   RefreshCw,
   RotateCcw,
@@ -36,13 +40,18 @@ import {
   Search,
   Share2,
   ShieldCheck,
+  SlidersHorizontal,
   Smartphone,
   Sparkles,
   Star,
+  Table2,
+  TrendingUp,
+  Wrench,
   X,
   Zap,
 } from "lucide-react";
 import { toast } from "sonner";
+import { AcquisitionsRadarView } from "@/components/acquisitions-radar-view";
 import { AdminTokenDialog } from "@/components/admin-token-dialog";
 import { AppDirectoryView } from "@/components/app-directory-view";
 import { AppTrajectoryDialog } from "@/components/app-trajectory-dialog";
@@ -54,22 +63,24 @@ import {
 import {
   DataProvenanceDisclosureBar,
   ProvenanceBadge,
+  ProvenanceDot,
 } from "@/components/data-provenance-badge";
-import {
-  MetricAuditTooltip,
-  buildAcquisitionAudit,
-  buildAsaAudit,
-  buildMrrAudit,
-  buildReplicabilityAudit,
-  buildSignalAudit,
-  buildWinScoreAudit,
-} from "@/components/metric-audit-tooltip";
+import { EmpiresRadarView } from "@/components/empires-radar-view";
 import { ExecutionBlueprintPanel } from "@/components/execution-blueprint-panel";
 import {
   CompetitorGrowthStrip,
   ReplicabilityBadge,
   TrackReplicabilityBanner,
 } from "@/components/growth-attribution-card";
+import {
+  MetricAuditTooltip,
+  buildAsaAudit,
+  buildMrrAudit,
+  buildReplicabilityAudit,
+  buildSignalAudit,
+  buildWinScoreAudit,
+} from "@/components/metric-audit-tooltip";
+import { MoversRadarView } from "@/components/movers-radar-view";
 import {
   PkCompareDialog,
   PkCompareFloatingDock,
@@ -83,17 +94,18 @@ import { ActionMenu } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { RatingHistogram } from "@/components/ui/rating-histogram";
+import { ScoreRing } from "@/components/ui/score-ring";
 import { Select } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Sheet } from "@/components/ui/sheet";
+import { CardsSkeleton, Skeleton, TableSkeleton } from "@/components/ui/skeleton";
 import { Slider } from "@/components/ui/slider";
-import { TrendSparkline } from "@/components/ui/sparkline";
 import { SegmentedTabs } from "@/components/ui/tabs";
-import { cn } from "@/lib/utils";
 import {
   formatCompactCount,
   formatCompactUsd,
 } from "@/lib/revenue-estimator.js";
+import { cn } from "@/lib/utils";
 import {
   buildInvestorMemoMarkdown,
   buildOpportunitiesCsv,
@@ -147,129 +159,112 @@ const VALID_VIEW_MODES: TerminalViewMode[] = [
   "portfolio",
 ];
 
-const VIEW_MODE_ITEMS = [
-  { value: "table", label: "📊 投研矩阵表" },
-  { value: "cards", label: "🗂 全景卡片" },
-  { value: "apps", label: "📱 真机应用库" },
-  { value: "movers", label: "⚡ 异动飙升榜" },
-  { value: "acquisitions", label: "🎯 并购/截胡雷达" },
-  { value: "empires", label: "🐋 开发者帝国榜" },
-  { value: "portfolio", label: "💼 立项组合沙盘" },
+const ALT_KEY_VIEW_ORDER: TerminalViewMode[] = [
+  "table",
+  "apps",
+  "movers",
+  "acquisitions",
+  "empires",
+  "portfolio",
+  "cards",
 ];
 
-const ACQ_STRATEGY_ITEMS = [
-  { value: "all", label: "全部高潜猎物" },
-  { value: "buyout", label: "🏦 抄底收购 (Buyout)" },
-  { value: "snipe", label: "🎯 品牌词截胡 (ASA Snipe)" },
-  { value: "abandoned", label: "🕰 断更 ≥150天" },
-  { value: "rating_bleed", label: "🩸 评分塌方 (<4.25★)" },
-];
-
-const MOVER_WINDOW_ITEMS = [
-  { value: "7", label: "近 7 天" },
-  { value: "14", label: "近 14 天" },
-  { value: "30", label: "近 30 天" },
-];
-
-const MOVER_ALERT_ITEMS = [
-  { value: "ALL", label: "全部异动预警" },
-  { value: "rating_surge", label: "📈 评分数激增" },
-  { value: "chart_jump", label: "🏆 榜单名次跃升" },
-  { value: "new_rocket", label: "🚀 120天新包起量" },
-  { value: "aso_jump", label: "🔍 搜词排名跃迁" },
-];
-
-const ANOMALY_TYPE_TABS = [
-  { value: "ALL", label: "全部预警" },
-  { value: "PRICE_CHANGE", label: "💰 竞品改价" },
-  { value: "DARK_HORSE_BREAKOUT", label: "🚀 黑马破圈" },
-  { value: "REVIEW_CRASH_SPIKE", label: "🩸 差评雪崩" },
-];
-
-const ANOMALY_TYPE_META: Record<
-  string,
-  { label: string; variant: "amber" | "emerald" | "rose" | "blue" }
+const VIEW_META: Record<
+  TerminalViewMode,
+  { title: string; subtitle: string }
 > = {
-  PRICE_CHANGE: { label: "💰 付费墙改价", variant: "amber" },
-  DARK_HORSE_BREAKOUT: { label: "🚀 黑马破圈", variant: "emerald" },
-  REVIEW_CRASH_SPIKE: { label: "🩸 差评激增", variant: "rose" },
-};
-
-const MOVER_ALERT_META: Record<
-  string,
-  {
-    text: string;
-    variant: "emerald" | "violet" | "blue" | "amber" | "secondary";
-  }
-> = {
-  rating_surge: { text: "📈 评论激增", variant: "emerald" },
-  chart_jump: { text: "🏆 榜单跃升", variant: "violet" },
-  new_rocket: { text: "🚀 新包起量", variant: "blue" },
-  aso_jump: { text: "🔍 搜词跃迁", variant: "amber" },
+  table: {
+    title: "赛道机会雷达",
+    subtitle: "高胜率 iOS 订阅赛道筛选与实时估值矩阵",
+  },
+  cards: {
+    title: "赛道机会雷达",
+    subtitle: "全景卡片视图 · 四维评分与竞品痛点证据",
+  },
+  apps: {
+    title: "全球真机应用总库",
+    subtitle: "5,614+ 入库应用检索 + Apple 美区实时穿透",
+  },
+  movers: {
+    title: "异动飙升监控",
+    subtitle: "7–30 天评分增速、改价与差评雪崩巡航",
+  },
+  acquisitions: {
+    title: "并购与截胡雷达",
+    subtitle: "断更老牌现金牛折价收购与 ASA 品牌词截胡",
+  },
+  empires: {
+    title: "矩阵工作室帝国榜",
+    subtitle: "多包开发者营收聚合与可截胡软肋追踪",
+  },
+  portfolio: {
+    title: "立项组合沙盘",
+    subtitle: "孵化基金多包配置、回本周期与 MOIC 模拟",
+  },
 };
 
 const SIGNAL_ITEMS = [
   { value: "ALL", label: "全部信号" },
-  { value: "rising_velocity", label: "🚀 新秀黑马" },
-  { value: "pain_gap", label: "🔥 痛点缝隙" },
-  { value: "niche_keyword_gap", label: "🎯 长尾红利" },
-  { value: "localization_arbitrage", label: "🌍 跨区套利" },
+  { value: "rising_velocity", label: "新秀黑马" },
+  { value: "pain_gap", label: "痛点缝隙" },
+  { value: "niche_keyword_gap", label: "长尾红利" },
+  { value: "localization_arbitrage", label: "跨区套利" },
 ];
 
 const SIGNAL_META: Record<
   string,
   { text: string; variant: "emerald" | "rose" | "blue" | "violet" | "secondary" }
 > = {
-  rising_velocity: { text: "🚀 新秀黑马", variant: "emerald" },
-  pain_gap: { text: "🔥 痛点缝隙", variant: "rose" },
-  niche_keyword_gap: { text: "🎯 长尾红利", variant: "blue" },
-  localization_arbitrage: { text: "🌍 跨区套利", variant: "violet" },
+  rising_velocity: { text: "新秀黑马", variant: "emerald" },
+  pain_gap: { text: "痛点缝隙", variant: "rose" },
+  niche_keyword_gap: { text: "长尾红利", variant: "blue" },
+  localization_arbitrage: { text: "跨区套利", variant: "violet" },
 };
 
 const CROWDING_ITEMS = [
   { value: "all", label: "全部拥挤度" },
-  { value: "safe_only", label: "🟢 安全区（90天克隆 < 3）" },
-  { value: "warning", label: "🟡 温和区（3–4 款）" },
-  { value: "crowded", label: "🔴 踩踏红海（≥ 5 款）" },
+  { value: "safe_only", label: "安全区（90天新包 < 3）" },
+  { value: "warning", label: "温和区（3–4 款）" },
+  { value: "crowded", label: "踩踏红海（≥ 5 款）" },
 ];
 
 const REPLICABILITY_ITEMS = [
-  { value: "ALL", label: "全部研究优先级（含高风险样本）" },
-  { value: "SA", label: "🟢 S+A 优先调研赛道" },
-  { value: "S", label: "🟢 S级 · P0 优先调研" },
-  { value: "B", label: "🟡 B级 · P2 需验证" },
-  { value: "D", label: "🔴 D级 · 暂缓/高风险" },
+  { value: "ALL", label: "全部研究优先级" },
+  { value: "SA", label: "S+A 优先调研赛道" },
+  { value: "S", label: "S级 · P0 优先调研" },
+  { value: "B", label: "B级 · 需验证" },
+  { value: "D", label: "D级 · 暂缓/高风险" },
 ];
 
 const STAGE_ITEMS = [
-  { value: "SCANNED", label: "已出分高价值赛道 (DONE)" },
+  { value: "SCANNED", label: "已出分赛道 (DONE)" },
   { value: "SKIPPED", label: "低信号过滤词 (SKIPPED)" },
   { value: "PENDING", label: "待扫描队列" },
   { value: "ALL", label: "全部词库记录" },
 ];
 
 const SORT_ITEMS = [
-  { value: "score_desc", label: "按 🧠 AI 胜率总分（高 → 低）" },
-  { value: "score_asc", label: "按 🧠 AI 胜率总分（低 → 高）" },
-  { value: "replicability_desc", label: "按 🧠 AI 可跟进评分（高 → 低）" },
-  { value: "replicability_asc", label: "按 🧠 AI 可跟进评分（低 → 高）" },
-  { value: "asa_desc", label: "按 🍏 Apple 官方搜索热度 SP（高 → 低）" },
-  { value: "asa_asc", label: "按 🍏 Apple 官方搜索热度 SP（低 → 高）" },
-  { value: "total_revenue_desc", label: "按 📐 估算总月收入（高 → 低）" },
-  { value: "subscription_mrr_desc", label: "按 📐 纯订阅 MRR（高 → 低）" },
-  { value: "total_revenue_asc", label: "按 📐 估算总月收入（低 → 高）" },
-  { value: "downloads_desc", label: "按 📐 估算月下载（高 → 低）" },
-  { value: "rising_desc", label: "按 🍏 新秀黑马数与增速" },
-  { value: "pain_desc", label: "按 🍏 痛点老品数（多 → 少）" },
-  { value: "demand_desc", label: "按 🍏 近30天评论增速" },
-  { value: "median_ratings_asc", label: "按 🍏 实测评分数门槛（低 → 高）" },
-  { value: "median_ratings_desc", label: "按 🍏 实测评分数体量（高 → 低）" },
-  { value: "clones_asc", label: "按 🍏 90天新包拥挤度（低 → 高）" },
-  { value: "clones_desc", label: "按 🍏 90天新包拥挤度（高 → 低）" },
+  { value: "score_desc", label: "胜率总分（高 → 低）" },
+  { value: "score_asc", label: "胜率总分（低 → 高）" },
+  { value: "replicability_desc", label: "可跟进评分（高 → 低）" },
+  { value: "replicability_asc", label: "可跟进评分（低 → 高）" },
+  { value: "asa_desc", label: "Apple 搜索热度 SP（高 → 低）" },
+  { value: "asa_asc", label: "Apple 搜索热度 SP（低 → 高）" },
+  { value: "total_revenue_desc", label: "估算总月收入（高 → 低）" },
+  { value: "subscription_mrr_desc", label: "纯订阅 MRR（高 → 低）" },
+  { value: "total_revenue_asc", label: "估算总月收入（低 → 高）" },
+  { value: "downloads_desc", label: "估算月下载（高 → 低）" },
+  { value: "rising_desc", label: "新秀黑马数与增速" },
+  { value: "pain_desc", label: "痛点老品数（多 → 少）" },
+  { value: "demand_desc", label: "近30天评论增速" },
+  { value: "median_ratings_asc", label: "中位评论门槛（低 → 高）" },
+  { value: "median_ratings_desc", label: "中位评论体量（高 → 低）" },
+  { value: "clones_asc", label: "90天新包拥挤度（低 → 高）" },
+  { value: "clones_desc", label: "90天新包拥挤度（高 → 低）" },
 ];
 
 const MIN_MRR_ITEMS = [
-  { value: "0", label: "不限月收入 ($0+)" },
+  { value: "0", label: "不限月收入" },
   { value: "5000", label: "≥ $5k / 月" },
   { value: "10000", label: "≥ $10k / 月" },
   { value: "25000", label: "≥ $25k / 月" },
@@ -285,17 +280,28 @@ const THEME_ITEMS = [
 ];
 
 const SHEET_TABS = [
-  { value: "competitors", label: "真机竞品档案" },
-  { value: "arena", label: "⚔️ 30天同屏攻防" },
+  { value: "competitors", label: "竞品档案" },
+  { value: "arena", label: "30天同屏攻防" },
   { value: "pain_clusters", label: "AI 差评聚类" },
-  { value: "blueprint", label: "🚀 交付工程蓝图" },
+  { value: "blueprint", label: "交付蓝图" },
   { value: "brief", label: "Cursor / IC 报告" },
 ];
+
+const PRESET_CHIPS = [
+  { id: "all", label: "全部赛道", icon: null },
+  { id: "must_follow", label: "S/A 优先", icon: Sparkles },
+  { id: "blue_ocean", label: "蓝海狙击", icon: Gem },
+  { id: "cash_cow", label: "现金流 ≥$25k", icon: TrendingUp },
+  { id: "pain_snipe", label: "老品痛点", icon: Flame },
+  { id: "locale_arb", label: "跨区套利", icon: Globe2 },
+] as const;
 
 function extractDirectAppIdClient(raw: string): string | null {
   const s = String(raw || "").trim();
   if (!s) return null;
-  const mUrl = s.match(/(?:apps\.apple\.com|itunes\.apple\.com)\/[^\s]*?\/id(\d{5,14})/i);
+  const mUrl = s.match(
+    /(?:apps\.apple\.com|itunes\.apple\.com)\/[^\s]*?\/id(\d{5,14})/i
+  );
   if (mUrl) return mUrl[1];
   const mDirect = s.match(/^(?:id)?(\d{6,14})$/i);
   if (mDirect) return mDirect[1];
@@ -328,23 +334,11 @@ function scoreColorClass(score: number, isPending: boolean) {
   return "bg-secondary text-foreground border-border";
 }
 
-function formatChartFeedShort(rawType?: string | null) {
-  if (!rawType) return "榜单";
-  const parts = String(rawType).split(":");
-  const genre = parts[0] || "";
-  const feed = parts[1] || parts[0] || "";
-  const feedCn = feed.includes("grossing")
-    ? "畅销榜"
-    : feed.includes("paid")
-      ? "付费榜"
-      : "免费榜";
-  return genre && genre !== feed ? `${genre}·${feedCn}` : feedCn;
-}
-
 function RadarHomePage() {
   const navigate = useNavigate();
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const urlHydratedRef = useRef<boolean>(false);
+  const rowRefs = useRef<Record<string, HTMLTableRowElement | null>>({});
 
   const initialData = Route.useLoaderData() as {
     stats: any;
@@ -366,23 +360,34 @@ function RadarHomePage() {
   const [loadingList, setLoadingList] = useState(
     !initialData?.stats && !initialData?.initError
   );
+  const [refreshingAll, setRefreshingAll] = useState(false);
   const [statsError, setStatsError] = useState<string>(
     initialData?.initError || ""
   );
   const [scanning, setScanning] = useState(false);
+
+  // Responsive navigation & progressive disclosure states
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [categoriesOpen, setCategoriesOpen] = useState(true);
+  const [filtersExpanded, setFiltersExpanded] = useState(false);
+  const [provenanceOpen, setProvenanceOpen] = useState(false);
+  const [showKeyHint, setShowKeyHint] = useState(true);
+
   const [cmdOpen, setCmdOpen] = useState(false);
   const [tokenModalOpen, setTokenModalOpen] = useState(false);
   const [hasAdminToken, setHasAdminToken] = useState(false);
 
   const [viewMode, setViewMode] = useState<TerminalViewMode>("table");
+  const [tracksLayout, setTracksLayout] = useState<"table" | "cards">("table");
   const [activePreset, setActivePreset] = useState<string>("all");
+  const [focusedRowIdx, setFocusedRowIdx] = useState<number>(-1);
 
   // Multi-App Studio Empires state
   const [empires, setEmpires] = useState<any[]>([]);
   const [loadingEmpires, setLoadingEmpires] = useState(false);
 
-  // 7–30d Movers & Shakers (`app_snapshots`) + P2 3-Engine Anomaly Stream (`radar_anomalies`) state
+  // 7–30d Movers & Shakers + P2 3-Engine Anomaly Stream
   const [moverDays, setMoverDays] = useState<string>("30");
   const [moverAlert, setMoverAlert] = useState<string>("ALL");
   const [moversData, setMoversData] = useState<{
@@ -398,7 +403,7 @@ function RadarHomePage() {
   const [capturingSnapshots, setCapturingSnapshots] = useState(false);
   const [activeMoverApp, setActiveMoverApp] = useState<any | null>(null);
 
-  // Distressed Cash-Cow M&A & ASA Conquest Radar state
+  // Distressed Cash-Cow M&A & ASA Conquest Radar
   const [acqStrategy, setAcqStrategy] = useState<string>("all");
   const [acquisitionsData, setAcquisitionsData] = useState<{
     summary: any;
@@ -406,7 +411,7 @@ function RadarHomePage() {
   }>({ summary: null, items: [] });
   const [loadingAcquisitions, setLoadingAcquisitions] = useState(false);
 
-  // 7th Core View: Global App Explorer (`📱 真机应用库`) + Dual-Channel Top Omnibox App Matches
+  // Global App Explorer + Dual-Channel Omnibox
   const [appMonetization, setAppMonetization] = useState<string>("ALL");
   const [appSignal, setAppSignal] = useState<string>("ALL");
   const [appSort, setAppSort] = useState<string>("revenue_desc");
@@ -419,7 +424,6 @@ function RadarHomePage() {
   const [loadingLiveAppleDir, setLoadingLiveAppleDir] =
     useState<boolean>(false);
 
-  // Dual-Channel Top Omnibox inline matched apps strip (when searching on table/cards view)
   const [omniboxApps, setOmniboxApps] = useState<{
     items: any[];
     d1_matched_count: number;
@@ -434,7 +438,7 @@ function RadarHomePage() {
     loadingLive: false,
   });
 
-  // Persisted Venture Shortlist, Starred Watchlist Apps, and Side-by-Side PK Compare Baskets
+  // Persisted Venture Shortlist, Starred Watchlist Apps, and PK Compare Baskets
   const [shortlistKeywords, setShortlistKeywords] = useState<string[]>([]);
   const [starredAppIds, setStarredAppIds] = useState<string[]>([]);
   const [comparedTrackKeywords, setComparedTrackKeywords] = useState<string[]>(
@@ -444,8 +448,38 @@ function RadarHomePage() {
   const [pkModalOpen, setPkModalOpen] = useState<boolean>(false);
   const [pkMode, setPkMode] = useState<"tracks" | "apps">("tracks");
 
+  const [category, setCategory] = useState("ALL");
+  const [signalType, setSignalType] = useState("ALL");
+  const [minScore, setMinScore] = useState(0);
+  const [minMrr, setMinMrr] = useState("0");
+  const [crowding, setCrowding] = useState("all");
+  const [replicabilityFilter, setReplicabilityFilter] = useState("ALL");
+  const [stage, setStage] = useState("SCANNED");
+  const [sort, setSort] = useState("score_desc");
+  const [q, setQ] = useState("");
+  const [debouncedQ, setDebouncedQ] = useState("");
+
+  const [theme, setTheme] = useState("auto");
+
+  const [asaModalOpen, setAsaModalOpen] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetTab, setSheetTab] = useState("competitors");
+  const [activeDetail, setActiveDetail] = useState<any>(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [enriching, setEnriching] = useState(false);
+
+  const directAppIdInQuery = useMemo(() => extractDirectAppIdClient(q), [q]);
+
   useEffect(() => {
     try {
+      const savedTheme = window.localStorage.getItem("shipfast_theme_v1");
+      if (
+        savedTheme === "auto" ||
+        savedTheme === "light" ||
+        savedTheme === "dark"
+      ) {
+        setTheme(savedTheme);
+      }
       const rawShort = window.localStorage.getItem("shipfast_shortlist_v1");
       if (rawShort) {
         const parsed = JSON.parse(rawShort);
@@ -472,6 +506,15 @@ function RadarHomePage() {
       );
     } catch {
       // ignore storage errors
+    }
+  }, []);
+
+  const handleThemeChange = useCallback((nextTheme: string) => {
+    setTheme(nextTheme);
+    try {
+      window.localStorage.setItem("shipfast_theme_v1", nextTheme);
+    } catch {
+      // ignore
     }
   }, []);
 
@@ -581,26 +624,6 @@ function RadarHomePage() {
     });
   }, []);
 
-  const [category, setCategory] = useState("ALL");
-  const [signalType, setSignalType] = useState("ALL");
-  const [minScore, setMinScore] = useState(0);
-  const [minMrr, setMinMrr] = useState("0");
-  const [crowding, setCrowding] = useState("all");
-  const [replicabilityFilter, setReplicabilityFilter] = useState("ALL");
-  const [stage, setStage] = useState("SCANNED");
-  const [sort, setSort] = useState("score_desc");
-  const [q, setQ] = useState("");
-  const [debouncedQ, setDebouncedQ] = useState("");
-
-  const [theme, setTheme] = useState("auto");
-
-  const [asaModalOpen, setAsaModalOpen] = useState(false);
-  const [sheetOpen, setSheetOpen] = useState(false);
-  const [sheetTab, setSheetTab] = useState("competitors");
-  const [activeDetail, setActiveDetail] = useState<any>(null);
-  const [loadingDetail, setLoadingDetail] = useState(false);
-  const [enriching, setEnriching] = useState(false);
-
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQ(q), 200);
     return () => clearTimeout(t);
@@ -616,6 +639,13 @@ function RadarHomePage() {
       return next;
     });
   }, [items]);
+
+  // Reset keyboard focus index when item set changes
+  useEffect(() => {
+    setFocusedRowIdx((prev) =>
+      items.length === 0 ? -1 : prev >= items.length ? items.length - 1 : prev
+    );
+  }, [items.length]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -663,7 +693,27 @@ function RadarHomePage() {
     []
   );
 
-  // URL Deep-Link Hydration on initial mount (`?view=...&q=...&cat=...&preset=...&track=...&app=...`)
+  // Track stepper index inside Dossier Sheet
+  const activeDetailIndex = useMemo(() => {
+    if (!activeDetail?.keyword) return -1;
+    return items.findIndex((it) => it.keyword === activeDetail.keyword);
+  }, [items, activeDetail?.keyword]);
+
+  const stepActiveDetail = useCallback(
+    (delta: -1 | 1) => {
+      if (!items.length || activeDetailIndex < 0) return;
+      const nextIdx = activeDetailIndex + delta;
+      if (nextIdx < 0 || nextIdx >= items.length) return;
+      const target = items[nextIdx];
+      if (target?.keyword) {
+        setFocusedRowIdx(nextIdx);
+        openDetail(target.keyword, sheetTab);
+      }
+    },
+    [items, activeDetailIndex, openDetail, sheetTab]
+  );
+
+  // URL Deep-Link Hydration on initial mount
   useEffect(() => {
     if (typeof window === "undefined" || urlHydratedRef.current) return;
     urlHydratedRef.current = true;
@@ -671,6 +721,9 @@ function RadarHomePage() {
     const vParam = sp.get("view") as TerminalViewMode | null;
     if (vParam && VALID_VIEW_MODES.includes(vParam)) {
       setViewMode(vParam);
+      if (vParam === "cards" || vParam === "table") {
+        setTracksLayout(vParam);
+      }
     }
     const qParam = sp.get("q");
     if (qParam) {
@@ -678,27 +731,19 @@ function RadarHomePage() {
       setDebouncedQ(qParam);
     }
     const catParam = sp.get("cat");
-    if (catParam) {
-      setCategory(catParam);
-    }
+    if (catParam) setCategory(catParam);
     const sortParam = sp.get("sort");
-    if (sortParam) {
-      setSort(sortParam);
-    }
+    if (sortParam) setSort(sortParam);
     const trackParam = sp.get("track");
-    if (trackParam) {
-      openDetail(trackParam, "competitors");
-    }
+    if (trackParam) openDetail(trackParam, "competitors");
     const appParam = sp.get("app");
     if (appParam) {
       const cleanId = extractDirectAppIdClient(appParam) || appParam.trim();
-      if (cleanId) {
-        setActiveMoverApp({ app_id: cleanId });
-      }
+      if (cleanId) setActiveMoverApp({ app_id: cleanId });
     }
   }, [openDetail]);
 
-  // URL Deep-Link Live Sync (`replaceState` so refresh / share preserves exact workspace state)
+  // URL Deep-Link Live Sync
   useEffect(() => {
     if (typeof window === "undefined" || !urlHydratedRef.current) return;
     const sp = new URLSearchParams();
@@ -729,7 +774,30 @@ function RadarHomePage() {
     activeMoverApp?.app_id,
   ]);
 
-  // Global Keyboard Shortcuts (`/`, `?`, `Alt+1..7`)
+  const toggleShortlist = useCallback((keyword: string) => {
+    setShortlistKeywords((prev) => {
+      const exists = prev.includes(keyword);
+      const next = exists
+        ? prev.filter((k) => k !== keyword)
+        : [...prev, keyword];
+      try {
+        window.localStorage.setItem(
+          "shipfast_shortlist_v1",
+          JSON.stringify(next)
+        );
+      } catch {
+        // ignore
+      }
+      toast.success(
+        exists
+          ? `已从立项组合沙盘移除「${keyword}」`
+          : `已将「${keyword}」加入投委会立项沙盘 (${next.length} 个标的)`
+      );
+      return next;
+    });
+  }, []);
+
+  // Global Keyboard Shortcuts: `/`, `?`, `Alt+1..7`, `J`/`K`/`Enter`/`P`/`S`
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -741,27 +809,97 @@ function RadarHomePage() {
 
       if (e.altKey && !e.metaKey && !e.ctrlKey) {
         const idx = Number(e.key) - 1;
-        if (idx >= 0 && idx < VALID_VIEW_MODES.length) {
+        if (idx >= 0 && idx < ALT_KEY_VIEW_ORDER.length) {
           e.preventDefault();
-          setViewMode(VALID_VIEW_MODES[idx]);
+          const nextView = ALT_KEY_VIEW_ORDER[idx];
+          setViewMode(nextView);
+          if (nextView === "table" || nextView === "cards") {
+            setTracksLayout(nextView);
+          }
           return;
         }
       }
 
-      if (isTyping || cmdOpen) return;
+      if (isTyping || cmdOpen || pkModalOpen || tokenModalOpen || asaModalOpen || Boolean(activeMoverApp)) {
+        return;
+      }
+
+      // Sheet open: J/K or ArrowDown/ArrowUp flips dossiers seamlessly
+      if (sheetOpen) {
+        if (e.key === "j" || e.key === "ArrowDown") {
+          e.preventDefault();
+          stepActiveDetail(1);
+        } else if (e.key === "k" || e.key === "ArrowUp") {
+          e.preventDefault();
+          stepActiveDetail(-1);
+        }
+        return;
+      }
 
       if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
         e.preventDefault();
         searchInputRef.current?.focus();
         searchInputRef.current?.select();
-      } else if (e.key === "?") {
+        return;
+      }
+
+      if (e.key === "?") {
         e.preventDefault();
         setTokenModalOpen(true);
+        return;
+      }
+
+      // Table keyboard superpowers
+      if ((viewMode === "table" || viewMode === "cards") && items.length > 0 && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key === "j") {
+          e.preventDefault();
+          setFocusedRowIdx((prev) => {
+            const next = Math.min(items.length - 1, prev < 0 ? 0 : prev + 1);
+            const kw = items[next]?.keyword;
+            if (kw && rowRefs.current[kw]) {
+              rowRefs.current[kw]?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+            }
+            return next;
+          });
+        } else if (e.key === "k") {
+          e.preventDefault();
+          setFocusedRowIdx((prev) => {
+            const next = Math.max(0, prev <= 0 ? 0 : prev - 1);
+            const kw = items[next]?.keyword;
+            if (kw && rowRefs.current[kw]) {
+              rowRefs.current[kw]?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+            }
+            return next;
+          });
+        } else if (e.key === "Enter" && focusedRowIdx >= 0 && items[focusedRowIdx]) {
+          e.preventDefault();
+          openDetail(items[focusedRowIdx].keyword, "competitors");
+        } else if (e.key.toLowerCase() === "p" && focusedRowIdx >= 0 && items[focusedRowIdx]) {
+          e.preventDefault();
+          toggleCompareTrack(items[focusedRowIdx]);
+        } else if (e.key.toLowerCase() === "s" && focusedRowIdx >= 0 && items[focusedRowIdx]) {
+          e.preventDefault();
+          toggleShortlist(items[focusedRowIdx].keyword);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [cmdOpen]);
+  }, [
+    cmdOpen,
+    pkModalOpen,
+    tokenModalOpen,
+    asaModalOpen,
+    activeMoverApp,
+    sheetOpen,
+    stepActiveDetail,
+    viewMode,
+    items,
+    focusedRowIdx,
+    openDetail,
+    toggleCompareTrack,
+    toggleShortlist,
+  ]);
 
   const fetchStats = useCallback(async () => {
     try {
@@ -850,7 +988,6 @@ function RadarHomePage() {
     [debouncedQ, category, appMonetization, appSignal, appSort]
   );
 
-  // Dual-Channel Omnibox App Search Strip when `debouncedQ` is non-empty on `table` or `cards` view
   const fetchOmniboxApps = useCallback(
     async (queryText: string, forceLive = false) => {
       const clean = queryText.trim();
@@ -997,30 +1134,7 @@ function RadarHomePage() {
     }
   }, [acqStrategy, category, debouncedQ]);
 
-  const toggleShortlist = useCallback((keyword: string) => {
-    setShortlistKeywords((prev) => {
-      const exists = prev.includes(keyword);
-      const next = exists
-        ? prev.filter((k) => k !== keyword)
-        : [...prev, keyword];
-      try {
-        window.localStorage.setItem(
-          "shipfast_shortlist_v1",
-          JSON.stringify(next)
-        );
-      } catch {
-        // ignore
-      }
-      toast.success(
-        exists
-          ? `已从立项组合沙盘移除「${keyword}」`
-          : `已将「${keyword}」加入投委会立项沙盘 (${next.length} 个标的)`
-      );
-      return next;
-    });
-  }, []);
-
-  // Lazy-hydrate Movers & Acquisitions ONLY when Command Palette (⌘K) is opened
+  // Lazy-hydrate Movers & Acquisitions when Command Palette (⌘K) is opened
   useEffect(() => {
     if (!cmdOpen) return;
     if (moversData.items.length > 0 && acquisitionsData.items.length > 0)
@@ -1109,7 +1223,7 @@ function RadarHomePage() {
   const applyPreset = useCallback(
     (presetId: string) => {
       setActivePreset(presetId);
-      const resetToTable =
+      const resetToTracks =
         viewMode === "apps" ||
         viewMode === "empires" ||
         viewMode === "movers" ||
@@ -1126,7 +1240,7 @@ function RadarHomePage() {
         setSort("score_desc");
         setQ("");
         setDebouncedQ("");
-        if (resetToTable) setViewMode("table");
+        if (resetToTracks) setViewMode(tracksLayout);
       } else if (presetId === "must_follow") {
         setSignalType("ALL");
         setMinScore(55);
@@ -1135,7 +1249,7 @@ function RadarHomePage() {
         setReplicabilityFilter("SA");
         setStage("SCANNED");
         setSort("replicability_desc");
-        if (resetToTable) setViewMode("table");
+        if (resetToTracks) setViewMode(tracksLayout);
       } else if (presetId === "blue_ocean") {
         setSignalType("ALL");
         setMinScore(65);
@@ -1144,7 +1258,7 @@ function RadarHomePage() {
         setReplicabilityFilter("ALL");
         setStage("SCANNED");
         setSort("score_desc");
-        if (resetToTable) setViewMode("table");
+        if (resetToTracks) setViewMode(tracksLayout);
       } else if (presetId === "cash_cow") {
         setSignalType("ALL");
         setMinScore(0);
@@ -1153,7 +1267,7 @@ function RadarHomePage() {
         setReplicabilityFilter("ALL");
         setStage("SCANNED");
         setSort("total_revenue_desc");
-        if (resetToTable) setViewMode("table");
+        if (resetToTracks) setViewMode(tracksLayout);
       } else if (presetId === "pain_snipe") {
         setSignalType("pain_gap");
         setMinScore(55);
@@ -1162,7 +1276,7 @@ function RadarHomePage() {
         setReplicabilityFilter("SA");
         setStage("SCANNED");
         setSort("pain_desc");
-        if (resetToTable) setViewMode("table");
+        if (resetToTracks) setViewMode(tracksLayout);
       } else if (presetId === "locale_arb") {
         setSignalType("localization_arbitrage");
         setMinScore(50);
@@ -1171,10 +1285,10 @@ function RadarHomePage() {
         setReplicabilityFilter("SA");
         setStage("SCANNED");
         setSort("total_revenue_desc");
-        if (resetToTable) setViewMode("table");
+        if (resetToTracks) setViewMode(tracksLayout);
       }
     },
-    [viewMode]
+    [viewMode, tracksLayout]
   );
 
   const toggleColumnSort = useCallback(
@@ -1217,6 +1331,29 @@ function RadarHomePage() {
     await copyToClipboard(url);
     toast.success("已复制当前工作台深链（含筛选、视图与打开标的）");
   }, []);
+
+  const handleManualRefresh = useCallback(async () => {
+    setRefreshingAll(true);
+    try {
+      await fetchStats();
+      if (viewMode === "apps") await fetchAppsDirectory(false);
+      else if (viewMode === "empires") await fetchEmpires();
+      else if (viewMode === "movers") await fetchMovers();
+      else if (viewMode === "acquisitions") await fetchAcquisitions();
+      else await fetchOpportunities();
+      toast.success("已同步最新 D1 + R2 情报仓数据");
+    } finally {
+      setRefreshingAll(false);
+    }
+  }, [
+    fetchStats,
+    viewMode,
+    fetchAppsDirectory,
+    fetchEmpires,
+    fetchMovers,
+    fetchAcquisitions,
+    fetchOpportunities,
+  ]);
 
   const triggerScan = useCallback(
     async (payload: Record<string, unknown>) => {
@@ -1319,12 +1456,12 @@ function RadarHomePage() {
     [comparedApps]
   );
 
-  // Executive Macro Telemetry across current active items
   const macroMetrics = useMemo(() => {
     let totalRevMid = 0;
     let totalSubMrrMid = 0;
     let blueOceanCount = 0;
     let highRevCount = 0;
+    let saCount = 0;
     for (const it of items) {
       const rev = Number(it.market_estimate?.total_monthly_revenue_mid || 0);
       const subMrr = Number(it.market_estimate?.subscription_mrr_mid || 0);
@@ -1337,6 +1474,9 @@ function RadarHomePage() {
         blueOceanCount += 1;
       }
       if (rev >= 25000) highRevCount += 1;
+      if (it.replicability?.grade === "S" || it.replicability?.grade === "A") {
+        saCount += 1;
+      }
     }
     const avgRev = items.length > 0 ? Math.round(totalRevMid / items.length) : 0;
     return {
@@ -1346,6 +1486,7 @@ function RadarHomePage() {
       avgRev,
       blueOceanCount,
       highRevCount,
+      saCount,
     };
   }, [items]);
 
@@ -1382,14 +1523,14 @@ function RadarHomePage() {
     if (crowding !== "all") {
       pills.push({
         key: "crowd",
-        label: `拥挤度: ${crowding}`,
+        label: `拥挤度: ${crowding === "safe_only" ? "安全区" : crowding === "warning" ? "温和区" : "踩踏红海"}`,
         clear: () => setCrowding("all"),
       });
     }
     if (replicabilityFilter !== "ALL") {
       pills.push({
         key: "rep",
-        label: `可跟进: ${replicabilityFilter}级`,
+        label: `优先级: ${replicabilityFilter}级`,
         clear: () => setReplicabilityFilter("ALL"),
       });
     }
@@ -1422,6 +1563,17 @@ function RadarHomePage() {
     debouncedQ,
   ]);
 
+  const advancedFilterCount = useMemo(() => {
+    let cnt = 0;
+    if (signalType !== "ALL") cnt += 1;
+    if (minScore > 0) cnt += 1;
+    if (minMrr !== "0") cnt += 1;
+    if (crowding !== "all") cnt += 1;
+    if (replicabilityFilter !== "ALL") cnt += 1;
+    if (stage !== "SCANNED") cnt += 1;
+    return cnt;
+  }, [signalType, minScore, minMrr, crowding, replicabilityFilter, stage]);
+
   const activePainClusters = useMemo(
     () => clusterPainReviews(activeDetail?.all_pain_quotes || []),
     [activeDetail?.all_pain_quotes]
@@ -1442,73 +1594,237 @@ function RadarHomePage() {
     );
   }, [activeDetail, activeVentureThesis, activePainClusters]);
 
-  const storageSubtitle = useMemo(() => {
-    if (statsError) return `连接提示：${statsError}（可点右侧刷新重试）`;
-    if (!stats) return "TanStack Start SSR · 正在连接 Cloudflare D1 + R2…";
-    return `Cloudflare D1 + R2 零丢弃情报仓 · ${stats.total_unique_apps || 0} 款真机应用 · ${stats.multi_app_developers || 0} 家矩阵工作室`;
-  }, [stats, statsError]);
-
   const snapTelemetry = moversData.telemetry;
+  const isTracksView = viewMode === "table" || viewMode === "cards";
+  const currentViewMeta = VIEW_META[viewMode];
 
-  return (
-    <div className="flex h-screen w-full overflow-hidden bg-background text-foreground">
-      {/* Left Collapsible Venture Navigation Sidebar */}
-      <aside
-        className={cn(
-          "flex h-full shrink-0 flex-col border-r border-border bg-card/60 transition-all duration-200",
-          sidebarOpen ? "w-64" : "w-0 overflow-hidden border-r-0"
-        )}
-      >
-        <div className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-border px-3.5">
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground shadow-xs">
-              <Layers className="size-4" />
+  const selectWorkspaceModule = (mode: TerminalViewMode) => {
+    if (mode === "table" || mode === "cards") {
+      setViewMode(tracksLayout);
+    } else {
+      setViewMode(mode);
+    }
+    setMobileNavOpen(false);
+  };
+
+  const sidebarNavContent = (
+    <>
+      <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border/80 px-3.5">
+        <button
+          type="button"
+          onClick={() => selectWorkspaceModule("table")}
+          className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer group"
+        >
+          <div className="flex size-7.5 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-sm ring-1 ring-emerald-400/30 transition-transform group-hover:scale-[1.03]">
+            <Radar className="size-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-[13px] font-bold tracking-tight">
+                ShipFast
+              </span>
+              <span className="rounded bg-emerald-500/15 px-1 py-0 font-mono text-[9px] font-semibold text-emerald-700 dark:text-emerald-300">
+                PRO
+              </span>
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="truncate text-xs font-bold tracking-tight">
-                  ShipFast Terminal
-                </span>
-                <Badge variant="emerald" className="px-1 py-0 text-[9px]">
-                  PRO
-                </Badge>
-              </div>
-              <div className="truncate text-[10.5px] text-muted-foreground">
-                iOS Venture Intelligence
-              </div>
+            <div className="truncate text-[10px] text-muted-foreground">
+              iOS Venture Terminal
             </div>
           </div>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="收起侧栏"
-            onClick={() => setSidebarOpen(false)}
-          >
-            <PanelLeft className="size-4" />
-          </Button>
+        </button>
+
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="收起侧栏"
+          className="hidden lg:inline-flex"
+          onClick={() => setSidebarOpen(false)}
+        >
+          <PanelLeft className="size-4" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="关闭菜单"
+          className="lg:hidden"
+          onClick={() => setMobileNavOpen(false)}
+        >
+          <X className="size-4" />
+        </Button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4">
+        {/* Primary Modules (Single Source of Truth) */}
+        <div>
+          <div className="flex items-center justify-between px-2 pb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground/80">
+            <span>投研工作台</span>
+            <span className="font-mono text-[9.5px] opacity-70">⌥1–6</span>
+          </div>
+          <nav className="space-y-0.5" aria-label="主工作台导航">
+            {[
+              {
+                id: "table" as TerminalViewMode,
+                label: "赛道机会雷达",
+                icon: Radar,
+                iconCls: "text-emerald-500",
+                active: isTracksView,
+                badge: items.length || scannedAll || undefined,
+                badgeVariant: "secondary" as const,
+              },
+              {
+                id: "apps" as TerminalViewMode,
+                label: "全球真机应用库",
+                icon: Smartphone,
+                iconCls: "text-blue-500",
+                active: viewMode === "apps",
+                badge: `${formatCompactCount(stats?.total_unique_apps || 5614)}+`,
+                badgeVariant: "blue" as const,
+              },
+              {
+                id: "movers" as TerminalViewMode,
+                label: "异动飙升监控",
+                icon: Activity,
+                iconCls: "text-emerald-500",
+                active: viewMode === "movers",
+                liveDot: true,
+              },
+              {
+                id: "acquisitions" as TerminalViewMode,
+                label: "并购 / 截胡雷达",
+                icon: Crosshair,
+                iconCls: "text-amber-500",
+                active: viewMode === "acquisitions",
+                badge: "M&A",
+                badgeVariant: "amber" as const,
+              },
+              {
+                id: "empires" as TerminalViewMode,
+                label: "矩阵工作室帝国",
+                icon: Building2,
+                iconCls: "text-violet-500",
+                active: viewMode === "empires",
+                badge: stats?.multi_app_developers || undefined,
+                badgeVariant: "secondary" as const,
+              },
+              {
+                id: "portfolio" as TerminalViewMode,
+                label: "立项组合沙盘",
+                icon: Briefcase,
+                iconCls: "text-blue-500",
+                active: viewMode === "portfolio",
+                badge: shortlistKeywords.length || "AI",
+                badgeVariant: shortlistKeywords.length ? ("emerald" as const) : ("secondary" as const),
+              },
+            ].map((nav) => {
+              const Icon = nav.icon;
+              return (
+                <button
+                  key={nav.id}
+                  type="button"
+                  onClick={() => selectWorkspaceModule(nav.id)}
+                  className={cn(
+                    "relative flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs transition-all cursor-pointer",
+                    nav.active
+                      ? "bg-card text-foreground font-semibold shadow-2xs ring-1 ring-border/80"
+                      : "text-muted-foreground hover:bg-accent/65 hover:text-foreground"
+                  )}
+                >
+                  {nav.active ? (
+                    <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-emerald-500" />
+                  ) : null}
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Icon
+                      className={cn(
+                        "size-3.5 shrink-0",
+                        nav.active ? nav.iconCls : "opacity-75"
+                      )}
+                    />
+                    <span className="truncate">{nav.label}</span>
+                  </span>
+                  {nav.liveDot ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-600 dark:text-emerald-400">
+                      <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                      LIVE
+                    </span>
+                  ) : nav.badge !== undefined ? (
+                    <Badge
+                      variant={nav.badgeVariant}
+                      className="px-1.5 py-0 font-mono text-[9.5px] tabular-nums"
+                    >
+                      {nav.badge}
+                    </Badge>
+                  ) : null}
+                </button>
+              );
+            })}
+
+            {comparedTrackObjects.length > 0 || comparedApps.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setPkMode(
+                    comparedTrackObjects.length > 0 ? "tracks" : "apps"
+                  );
+                  setPkModalOpen(true);
+                  setMobileNavOpen(false);
+                }}
+                className="flex w-full items-center justify-between rounded-lg border border-emerald-500/25 bg-emerald-500/[0.08] px-2.5 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300 transition-colors cursor-pointer mt-1"
+              >
+                <span className="flex items-center gap-2 truncate">
+                  <Scale className="size-3.5 shrink-0 text-emerald-500" />
+                  <span>同屏 PK 对比台</span>
+                </span>
+                <Badge
+                  variant="emerald"
+                  className="px-1.5 py-0 font-mono text-[9.5px]"
+                >
+                  {comparedTrackObjects.length + comparedApps.length}
+                </Badge>
+              </button>
+            ) : null}
+          </nav>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4">
-          <div>
-            <div className="px-2 pb-1.5 text-[11px] font-medium text-muted-foreground">
-              App Store 高订阅净值赛道
-            </div>
+        <Separator />
+
+        {/* Collapsible Category Filter Tree */}
+        <div>
+          <button
+            type="button"
+            onClick={() => setCategoriesOpen((v) => !v)}
+            className="flex w-full items-center justify-between px-2 pb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground/80 hover:text-foreground cursor-pointer"
+          >
+            <span>App Store 分类</span>
+            <span className="inline-flex items-center gap-1 font-mono text-[10px]">
+              {category !== "ALL" ? (
+                <span className="size-1.5 rounded-full bg-blue-500" />
+              ) : null}
+              {categoriesOpen ? (
+                <ChevronDown className="size-3" />
+              ) : (
+                <ChevronRight className="size-3" />
+              )}
+            </span>
+          </button>
+
+          {categoriesOpen ? (
             <nav className="space-y-0.5" aria-label="App Store 分类筛选">
               <button
                 type="button"
                 onClick={() => {
                   setCategory("ALL");
-                  if (viewMode === "empires") setViewMode("table");
+                  if (viewMode === "empires") setViewMode(tracksLayout);
+                  setMobileNavOpen(false);
                 }}
                 className={cn(
-                  "flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs transition-colors cursor-pointer",
+                  "flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs transition-colors cursor-pointer",
                   category === "ALL" && viewMode !== "empires"
-                    ? "bg-accent font-medium text-accent-foreground"
+                    ? "bg-accent font-medium text-foreground"
                     : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
                 )}
               >
                 <span className="truncate">全部工具赛道</span>
-                <span className="font-mono text-[11px] tabular-nums opacity-75">
+                <span className="font-mono text-[10.5px] tabular-nums opacity-70">
                   {scannedAll}/{totalAll}
                 </span>
               </button>
@@ -1518,287 +1834,219 @@ function RadarHomePage() {
                   type="button"
                   onClick={() => {
                     setCategory(cat.category);
-                    if (viewMode === "empires") setViewMode("table");
+                    if (viewMode === "empires") setViewMode(tracksLayout);
+                    setMobileNavOpen(false);
                   }}
                   className={cn(
-                    "flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs transition-colors cursor-pointer",
+                    "flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs transition-colors cursor-pointer",
                     category === cat.category && viewMode !== "empires"
-                      ? "bg-accent font-medium text-accent-foreground"
+                      ? "bg-accent font-medium text-foreground"
                       : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
                   )}
                 >
                   <span className="truncate">{cat.category}</span>
-                  <span className="font-mono text-[11px] tabular-nums opacity-75">
+                  <span className="font-mono text-[10.5px] tabular-nums opacity-70">
                     {cat.scanned_cnt || 0}/{cat.total_cnt || 0}
                   </span>
                 </button>
               ))}
             </nav>
-          </div>
+          ) : null}
+        </div>
+      </div>
 
-          <Separator />
-
-          {/* Institutional Views Shortcut */}
-          <div>
-            <div className="px-2 pb-1.5 text-[11px] font-medium text-muted-foreground">
-              机构级情报视角 (Alt+1..7)
-            </div>
-            <div className="space-y-0.5">
-              <button
-                type="button"
-                onClick={() => setViewMode("apps")}
-                className={cn(
-                  "flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs transition-colors cursor-pointer",
-                  viewMode === "apps"
-                    ? "bg-accent font-medium text-accent-foreground"
-                    : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-                )}
-              >
-                <span className="flex items-center gap-1.5 truncate">
-                  <Smartphone className="size-3.5 shrink-0 text-blue-500" />
-                  <span>全球真机应用总库</span>
-                </span>
-                <Badge variant="blue" className="px-1 py-0 font-mono text-[9.5px]">
-                  {stats?.total_unique_apps || 5614}+
-                </Badge>
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode("movers")}
-                className={cn(
-                  "flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs transition-colors cursor-pointer",
-                  viewMode === "movers"
-                    ? "bg-accent font-medium text-accent-foreground"
-                    : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-                )}
-              >
-                <span className="flex items-center gap-1.5 truncate">
-                  <Activity className="size-3.5 shrink-0 text-emerald-500" />
-                  <span>7–30天异动飙升榜</span>
-                </span>
-                <Badge variant="emerald" className="px-1 py-0 text-[9px]">
-                  LIVE
-                </Badge>
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode("acquisitions")}
-                className={cn(
-                  "flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs transition-colors cursor-pointer",
-                  viewMode === "acquisitions"
-                    ? "bg-accent font-medium text-accent-foreground"
-                    : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-                )}
-              >
-                <span className="flex items-center gap-1.5 truncate">
-                  <Crosshair className="size-3.5 shrink-0 text-amber-500" />
-                  <span>断更并购 / 截胡榜</span>
-                </span>
-                <Badge variant="amber" className="px-1 py-0 text-[9px]">
-                  M&A
-                </Badge>
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode("portfolio")}
-                className={cn(
-                  "flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs transition-colors cursor-pointer",
-                  viewMode === "portfolio"
-                    ? "bg-accent font-medium text-accent-foreground"
-                    : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-                )}
-              >
-                <span className="flex items-center gap-1.5 truncate">
-                  <Briefcase className="size-3.5 shrink-0 text-blue-500" />
-                  <span>投委会立项组合沙盘</span>
-                </span>
-                <Badge variant="blue" className="px-1.5 py-0 text-[10px]">
-                  {shortlistKeywords.length || "AI"}
-                </Badge>
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode("empires")}
-                className={cn(
-                  "flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs transition-colors cursor-pointer",
-                  viewMode === "empires"
-                    ? "bg-accent font-medium text-accent-foreground"
-                    : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-                )}
-              >
-                <span className="flex items-center gap-1.5 truncate">
-                  <Building2 className="size-3.5 shrink-0" />
-                  <span>多包矩阵工作室榜</span>
-                </span>
-                <span className="font-mono text-[11px] tabular-nums opacity-75">
-                  {stats?.multi_app_developers || 0}
-                </span>
-              </button>
-              {(comparedTrackObjects.length > 0 || comparedApps.length > 0) ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPkMode(
-                      comparedTrackObjects.length > 0 ? "tracks" : "apps"
-                    );
-                    setPkModalOpen(true);
-                  }}
-                  className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-300 transition-colors cursor-pointer"
-                >
-                  <span className="flex items-center gap-1.5 truncate font-medium">
-                    <Scale className="size-3.5 shrink-0 text-emerald-500" />
-                    <span>同屏 PK 对比台</span>
-                  </span>
-                  <Badge variant="emerald" className="px-1.5 py-0 font-mono text-[10px]">
-                    {comparedTrackObjects.length + comparedApps.length}
-                  </Badge>
-                </button>
-              ) : null}
-              <button
-                type="button"
-                onClick={handleExportCsv}
-                className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent/60 hover:text-foreground transition-colors cursor-pointer"
-              >
-                <span className="flex items-center gap-1.5 truncate">
-                  <FileSpreadsheet className="size-3.5 shrink-0" />
-                  <span>导出尽调数据室 (.CSV)</span>
-                </span>
-                <span className="font-mono text-[10px] opacity-70">UTF-8</span>
-              </button>
+      {/* Compact Warehouse Telemetry & Theme Dock */}
+      <div className="shrink-0 border-t border-border/80 bg-card/45 p-3 space-y-2.5">
+        <div className="grid grid-cols-2 gap-1.5 text-[10.5px]">
+          <div className="rounded-lg border border-border/70 bg-background/60 px-2 py-1">
+            <div className="text-[9.5px] text-muted-foreground">高分赛道</div>
+            <div className="font-mono font-semibold tabular-nums">
+              {stats?.task_stages?.DONE || 0}
             </div>
           </div>
-
-          <Separator />
-
-          <div className="px-2 space-y-2">
-            <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
-              <span>D1 + R2 实测资产仓</span>
-              <ProvenanceBadge tier="official" />
+          <div className="rounded-lg border border-border/70 bg-background/60 px-2 py-1">
+            <div className="text-[9.5px] text-muted-foreground">44字段 App</div>
+            <div className="font-mono font-semibold tabular-nums">
+              {formatCompactCount(stats?.apps_with_full_lookup || 0)}
             </div>
-            <div className="space-y-1.5 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">高分机会词 (DONE)</span>
-                <span className="font-mono font-medium tabular-nums">
-                  {stats?.task_stages?.DONE || 0}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">44字段完整应用</span>
-                <span className="font-mono font-medium tabular-nums">
-                  {stats?.apps_with_full_lookup || 0}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">三榜原始归档</span>
-                <span className="font-mono font-medium tabular-nums">
-                  {stats?.apps_with_chart_raw || 0}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">矩阵开发者帝国</span>
-                <span className="font-mono font-medium tabular-nums">
-                  {stats?.multi_app_developers || 0}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">1–2★ 痛点证据链</span>
-                <span className="font-mono font-medium tabular-nums">
-                  {stats?.stored_pain_quotes || 0}
-                </span>
-              </div>
+          </div>
+          <div className="rounded-lg border border-border/70 bg-background/60 px-2 py-1">
+            <div className="text-[9.5px] text-muted-foreground">三榜归档</div>
+            <div className="font-mono font-semibold tabular-nums">
+              {formatCompactCount(stats?.apps_with_chart_raw || 0)}
+            </div>
+          </div>
+          <div className="rounded-lg border border-border/70 bg-background/60 px-2 py-1">
+            <div className="text-[9.5px] text-muted-foreground">1–2★ 痛点</div>
+            <div className="font-mono font-semibold tabular-nums">
+              {formatCompactCount(stats?.stored_pain_quotes || 0)}
             </div>
           </div>
         </div>
 
-        <div className="shrink-0 border-t border-border p-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] text-muted-foreground">主题</span>
-            <SegmentedTabs
-              ariaLabel="外观模式"
-              size="sm"
-              items={THEME_ITEMS}
-              value={theme}
-              onValueChange={setTheme}
-            />
-          </div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-medium text-muted-foreground">
+            外观
+          </span>
+          <SegmentedTabs
+            ariaLabel="外观模式"
+            size="sm"
+            items={THEME_ITEMS}
+            value={theme}
+            onValueChange={handleThemeChange}
+          />
         </div>
+      </div>
+    </>
+  );
+
+  return (
+    <div className="flex h-dvh w-full overflow-hidden bg-background text-foreground">
+      {/* Mobile Slide-Over Sidebar Drawer */}
+      {mobileNavOpen ? (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <div
+            className="animate-sf-fade fixed inset-0 bg-black/50 backdrop-blur-[2px]"
+            onClick={() => setMobileNavOpen(false)}
+          />
+          <aside className="relative z-10 flex h-full w-[264px] max-w-[82vw] flex-col border-r border-border bg-sidebar shadow-2xl">
+            {sidebarNavContent}
+          </aside>
+        </div>
+      ) : null}
+
+      {/* Desktop Collapsible Venture Navigation Sidebar */}
+      <aside
+        className={cn(
+          "hidden lg:flex h-full shrink-0 flex-col border-r border-border/85 bg-sidebar transition-all duration-200",
+          sidebarOpen ? "w-[244px]" : "w-0 overflow-hidden border-r-0"
+        )}
+      >
+        {sidebarNavContent}
       </aside>
 
       {/* Main Venture Terminal Workspace */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Top Command Header */}
-        <header className="flex h-13 shrink-0 items-center justify-between gap-3 border-b border-border bg-background/95 px-4 backdrop-blur">
-          <div className="flex items-center gap-2.5 min-w-0">
+        {/* Clean Uncluttered Top Command Bar */}
+        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border/85 bg-card/75 px-4 backdrop-blur-md">
+          {/* Left: Sidebar Toggle + Dynamic View Title */}
+          <div className="flex items-center gap-2.5 min-w-0 shrink-0">
+            <Button
+              variant="outline"
+              size="icon-sm"
+              aria-label="打开导航"
+              className="lg:hidden"
+              onClick={() => setMobileNavOpen(true)}
+            >
+              <Menu className="size-4" />
+            </Button>
             {!sidebarOpen ? (
               <Button
                 variant="outline"
                 size="icon-sm"
                 aria-label="展开侧栏"
+                className="hidden lg:inline-flex"
                 onClick={() => setSidebarOpen(true)}
               >
                 <PanelLeft className="size-4" />
               </Button>
             ) : null}
             <div className="min-w-0">
-              <h1 className="truncate text-sm font-semibold tracking-tight">
-                全球 iOS 订阅赛道投研与孵化终端
-              </h1>
-              <p className="truncate text-[11px] text-muted-foreground">
-                {storageSubtitle}
+              <div className="flex items-center gap-2">
+                <h1 className="truncate text-[13.5px] font-semibold tracking-tight">
+                  {currentViewMeta.title}
+                </h1>
+                {category !== "ALL" ? (
+                  <button
+                    type="button"
+                    onClick={() => setCategory("ALL")}
+                    title="点击清除分类筛选"
+                    className="hidden sm:inline-flex items-center gap-1 rounded-md border border-blue-500/25 bg-blue-500/10 px-1.5 py-0.5 text-[10.5px] font-medium text-blue-700 hover:bg-blue-500/15 dark:text-blue-300 cursor-pointer"
+                  >
+                    <span>{category}</span>
+                    <X className="size-2.5" />
+                  </button>
+                ) : null}
+              </div>
+              <p className="hidden sm:block truncate text-[11px] text-muted-foreground">
+                {statsError
+                  ? `连接异常：${statsError}`
+                  : currentViewMeta.subtitle}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="relative w-60 lg:w-72 hidden md:block">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                ref={searchInputRef}
-                aria-label="全局搜索赛道词、App名称、开发者、App ID 或粘贴 App Store 链接"
-                placeholder="搜赛道 / App名 / ID / 粘贴商店链接…"
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    const exactId = extractDirectAppIdClient(q);
-                    if (exactId) {
-                      e.preventDefault();
-                      setActiveMoverApp({ app_id: exactId });
-                    }
-                  } else if (e.key === "Escape" && q) {
+          {/* Center: Spotlight-Grade Dual-Channel Omnibox */}
+          <div className="relative flex-1 max-w-xl hidden md:block">
+            <Search
+              className={cn(
+                "pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 transition-colors",
+                directAppIdInQuery
+                  ? "text-emerald-500"
+                  : "text-muted-foreground"
+              )}
+            />
+            <Input
+              ref={searchInputRef}
+              aria-label="全局搜索赛道词、App名称、开发者、App ID 或粘贴 App Store 链接"
+              placeholder="搜赛道、App 名、开发者、App ID 或粘贴 App Store 链接…"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  const exactId = extractDirectAppIdClient(q);
+                  if (exactId) {
                     e.preventDefault();
-                    setQ("");
-                    setDebouncedQ("");
+                    setActiveMoverApp({ app_id: exactId });
                   }
-                }}
-                className="pl-8 pr-16"
-              />
-              <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
-                {q ? (
-                  <button
-                    type="button"
-                    aria-label="清空搜索"
-                    onClick={() => {
-                      setQ("");
-                      setDebouncedQ("");
-                      searchInputRef.current?.focus();
-                    }}
-                    className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
-                  >
-                    <X className="size-3" />
-                  </button>
-                ) : null}
+                } else if (e.key === "Escape" && q) {
+                  e.preventDefault();
+                  setQ("");
+                  setDebouncedQ("");
+                }
+              }}
+              className={cn(
+                "h-8.5 rounded-xl pl-9 text-xs bg-background/75 hover:bg-card",
+                directAppIdInQuery ? "pr-36 border-emerald-500/45" : "pr-16"
+              )}
+            />
+            <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+              {directAppIdInQuery ? (
                 <button
                   type="button"
-                  onClick={() => setCmdOpen(true)}
-                  title="打开全局快搜命令面板 (⌘K)"
-                  className="inline-flex items-center gap-0.5 rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
+                  onClick={() => setActiveMoverApp({ app_id: directAppIdInQuery })}
+                  className="inline-flex items-center gap-1 rounded-md bg-emerald-500 px-2 py-0.5 text-[10.5px] font-semibold text-white dark:text-slate-950 hover:bg-emerald-400 cursor-pointer"
                 >
-                  ⌘K
+                  直开 360° ↵
                 </button>
-              </div>
+              ) : null}
+              {q ? (
+                <button
+                  type="button"
+                  aria-label="清空搜索"
+                  onClick={() => {
+                    setQ("");
+                    setDebouncedQ("");
+                    searchInputRef.current?.focus();
+                  }}
+                  className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
+                >
+                  <X className="size-3" />
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => setCmdOpen(true)}
+                title="打开全局快搜命令面板 (⌘K)"
+                className="inline-flex items-center gap-0.5 rounded-md border border-border bg-muted/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground hover:text-foreground hover:bg-accent cursor-pointer"
+              >
+                ⌘K
+              </button>
             </div>
+          </div>
 
+          {/* Right: Streamlined 4-Item Action Cluster */}
+          <div className="flex items-center gap-1.5 shrink-0">
             <Button
               variant="outline"
               size="sm"
@@ -1810,79 +2058,86 @@ function RadarHomePage() {
             </Button>
 
             <Button
-              variant="outline"
-              size="sm"
-              onClick={handleShareWorkspaceUrl}
-              title="复制当前视图与过滤条件的 Deep-Link 链接"
-              className="hidden xl:inline-flex"
-            >
-              <Share2 className="size-3.5" />
-            </Button>
-
-            <Button
-              variant="outline"
+              variant="ghost"
               size="sm"
               onClick={() => navigate({ to: "/how-it-works" })}
-              title="查看数据来源链路、确信度标准、评分公式、盲区清单与现场验真器"
+              title="查看白盒方法论、真实流水校准表与现场验真器"
+              className="hidden sm:inline-flex"
             >
               <BookOpen className="size-3.5 text-emerald-500" />
-              <span className="hidden lg:inline">How It Works</span>
+              <span className="hidden xl:inline">方法论</span>
             </Button>
 
-            <a
-              href="/how-it-works#mcp"
-              className="inline-flex h-8 items-center gap-1 rounded-md border border-violet-500/30 bg-violet-500/10 px-2.5 text-xs font-medium text-violet-700 dark:text-violet-300 hover:bg-violet-500/20 transition-colors"
-              title="接入 ShipFast MCP Server（远端 HTTP / 本地 Stdio）"
-            >
-              <Cpu className="size-3.5 shrink-0" />
-              <span className="hidden xl:inline">MCP</span>
-            </a>
+            <ActionMenu
+              ariaLabel="终端工具箱"
+              trigger={
+                <>
+                  <Wrench className="size-3.5 text-muted-foreground" />
+                  <span className="hidden xl:inline">工具箱</span>
+                  {hasAdminToken ? (
+                    <span className="size-1.5 rounded-full bg-emerald-500" />
+                  ) : null}
+                </>
+              }
+              items={[
+                {
+                  label: "Apple Ads 官方热度同步",
+                  description: "接入官方 API 同步精确 SP 1–100",
+                  icon: <KeyRound className="size-3.5 text-emerald-500" />,
+                  onSelect: () => setAsaModalOpen(true),
+                },
+                {
+                  label: "ShipFast MCP Server 接入",
+                  description: "给 Claude / Cursor 直连数据仓",
+                  icon: <Cpu className="size-3.5 text-violet-500" />,
+                  onSelect: () => {
+                    window.location.href = "/how-it-works#mcp";
+                  },
+                },
+                "separator",
+                {
+                  label: "导出尽调数据室 (.CSV)",
+                  description: `导出当前 ${items.length} 条赛道完整字段`,
+                  icon: <FileSpreadsheet className="size-3.5" />,
+                  onSelect: handleExportCsv,
+                },
+                {
+                  label: "复制当前工作台深链",
+                  description: "保留视图、搜索词与过滤条件",
+                  icon: <Share2 className="size-3.5" />,
+                  onSelect: handleShareWorkspaceUrl,
+                },
+                "separator",
+                {
+                  label: hasAdminToken ? "云端令牌（已授权）& 快捷键" : "配置云端写入令牌 & 快捷键",
+                  shortcut: "?",
+                  icon: (
+                    <ShieldCheck
+                      className={cn(
+                        "size-3.5",
+                        hasAdminToken ? "text-emerald-500" : "text-muted-foreground"
+                      )}
+                    />
+                  ),
+                  onSelect: () => setTokenModalOpen(true),
+                },
+              ]}
+            />
 
             <Button
               variant="outline"
-              size="sm"
-              onClick={() => setAsaModalOpen(true)}
-              title="接入 Apple Ads API 证书同步官方精确搜索热度 (SP 1-100)"
-            >
-              <KeyRound className="size-3.5 text-emerald-500" />
-              <span className="hidden lg:inline">🍏 Apple Ads</span>
-            </Button>
-
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setTokenModalOpen(true)}
-              title="配置云端写入令牌 (RADAR_ADMIN_TOKEN) 与查看键盘快捷键 (?)"
-            >
-              <ShieldCheck
-                className={cn(
-                  "size-3.5",
-                  hasAdminToken ? "text-emerald-500" : "text-muted-foreground"
-                )}
-              />
-              <span className="hidden 2xl:inline">
-                {hasAdminToken ? "已授权" : "令牌 / ?"}
-              </span>
-            </Button>
-
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={async () => {
-                await fetchStats();
-                if (viewMode === "apps") await fetchAppsDirectory(false);
-                else if (viewMode === "empires") await fetchEmpires();
-                else if (viewMode === "movers") await fetchMovers();
-                else if (viewMode === "acquisitions") await fetchAcquisitions();
-                else await fetchOpportunities();
-                toast.success("已同步最新 D1 + R2 情报仓数据");
-              }}
+              size="icon-sm"
+              onClick={handleManualRefresh}
               title="刷新最新 D1 + R2 数据"
+              aria-label="刷新数据"
             >
-              <RefreshCw className="size-3.5" />
+              <RefreshCw
+                className={cn("size-3.5", refreshingAll && "animate-spin")}
+              />
             </Button>
 
             <Button
+              variant="emerald"
               size="sm"
               loading={scanning}
               onClick={() => triggerScan({ mode: "charts" })}
@@ -1893,30 +2148,100 @@ function RadarHomePage() {
           </div>
         </header>
 
-        {/* Scrollable Terminal Body */}
-        <main className="flex-1 overflow-y-auto pb-16">
-          <div className="mx-auto max-w-[1480px] space-y-4 p-4 md:p-5">
-            {/* Bloomberg-Grade Live Alpha Ticker Strip */}
+        {/* Scrollable Terminal Body — Single Native Scrollbar + Mobile Safe Bottom Padding */}
+        <main className="terminal-canvas flex-1 overflow-y-auto pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-20">
+          <div className="mx-auto max-w-[1520px] space-y-3 sm:space-y-3.5 px-3 py-3 sm:p-4 md:p-5">
+            {/* Dedicated Mobile Omnibox Search Bar (1-Tap Search & App Store URL Paste) */}
+            <div className="relative md:hidden">
+              <Search
+                className={cn(
+                  "pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 transition-colors",
+                  directAppIdInQuery
+                    ? "text-emerald-500"
+                    : "text-muted-foreground"
+                )}
+              />
+              <Input
+                aria-label="移动端全局搜索赛道词、App名称或粘贴商店链接"
+                placeholder="搜赛道、App 名、ID 或粘贴商店链接…"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    const exactId = extractDirectAppIdClient(q);
+                    if (exactId) {
+                      e.preventDefault();
+                      setActiveMoverApp({ app_id: exactId });
+                    }
+                  }
+                }}
+                className={cn(
+                  "h-10 rounded-xl pl-9.5 bg-card shadow-2xs",
+                  directAppIdInQuery
+                    ? "pr-28 border-emerald-500/45"
+                    : q
+                      ? "pr-16"
+                      : "pr-12"
+                )}
+              />
+              <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                {directAppIdInQuery ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setActiveMoverApp({ app_id: directAppIdInQuery })
+                    }
+                    className="inline-flex items-center rounded-lg bg-emerald-500 px-2 py-1 text-[11px] font-semibold text-white dark:text-slate-950 cursor-pointer"
+                  >
+                    直开 360°
+                  </button>
+                ) : null}
+                {q ? (
+                  <button
+                    type="button"
+                    aria-label="清空搜索"
+                    onClick={() => {
+                      setQ("");
+                      setDebouncedQ("");
+                    }}
+                    className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted cursor-pointer"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    aria-label="打开快搜面板"
+                    onClick={() => setCmdOpen(true)}
+                    className="rounded-lg border border-border bg-muted/80 px-2 py-1 text-[11px] font-medium text-muted-foreground cursor-pointer"
+                  >
+                    快搜
+                  </button>
+                )}
+              </div>
+            </div>
+            {/* Compact Bloomberg-Style Live Alpha Ticker */}
             {(moversData.items.length > 0 ||
               acquisitionsData.items.length > 0 ||
               items.length > 0) ? (
-              <div className="flex items-center gap-2 overflow-x-auto rounded-lg border border-border/80 bg-muted/25 px-3 py-1.5 text-xs no-scrollbar">
-                <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[11px] font-semibold text-emerald-500">
-                  <Radio className="size-3.5 animate-pulse" />
-                  ALPHA TAPE
+              <div className="flex items-center gap-2 overflow-x-auto rounded-xl border border-border/80 bg-card/65 px-3 py-1.5 text-xs no-scrollbar">
+                <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[10.5px] font-bold tracking-wide text-emerald-600 dark:text-emerald-400">
+                  <Radio className="size-3 animate-pulse" />
+                  ALPHA
                 </span>
-                <span className="text-border">|</span>
+                <span className="h-3.5 w-px bg-border shrink-0" />
                 {moversData.items.slice(0, 3).map((m: any) => (
                   <button
                     key={`mov-${m.app_id}`}
                     type="button"
                     onClick={() => setActiveMoverApp(m)}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-emerald-500/20 bg-emerald-500/5 px-2 py-0.5 text-[11px] hover:bg-emerald-500/15 transition-colors cursor-pointer"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-emerald-500/20 bg-emerald-500/[0.06] px-2 py-0.5 text-[11px] hover:bg-emerald-500/14 transition-colors cursor-pointer"
                   >
+                    <span className="size-1.5 rounded-full bg-emerald-500" />
                     <span className="font-medium text-foreground truncate max-w-[120px]">
                       {m.name}
                     </span>
-                    <span className="font-mono font-semibold text-emerald-500">
+                    <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">
                       {m.rating_delta > 0
                         ? `+${formatCompactCount(m.rating_delta)}评`
                         : m.chart_rank_delta > 0
@@ -1925,7 +2250,7 @@ function RadarHomePage() {
                     </span>
                   </button>
                 ))}
-                {acquisitionsData.items.slice(0, 3).map((a: any) => (
+                {acquisitionsData.items.slice(0, 2).map((a: any) => (
                   <button
                     key={`acq-${a.app_id}`}
                     type="button"
@@ -1933,178 +2258,165 @@ function RadarHomePage() {
                       setViewMode("acquisitions");
                       setActiveMoverApp(a);
                     }}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-amber-500/25 bg-amber-500/5 px-2 py-0.5 text-[11px] hover:bg-amber-500/15 transition-colors cursor-pointer"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-amber-500/25 bg-amber-500/[0.06] px-2 py-0.5 text-[11px] hover:bg-amber-500/14 transition-colors cursor-pointer"
                   >
-                    <span className="text-amber-500 font-semibold">
-                      {a.primary_playbook === "buyout" ? "🏦并购" : "🎯截胡"}
+                    <span className="size-1.5 rounded-full bg-amber-500" />
+                    <span className="text-amber-600 dark:text-amber-400 font-semibold">
+                      {a.primary_playbook === "buyout" ? "并购" : "截胡"}
                     </span>
-                    <span className="font-medium text-foreground truncate max-w-[120px]">
+                    <span className="font-medium text-foreground truncate max-w-[110px]">
                       {a.name}
                     </span>
                     <span className="font-mono text-muted-foreground">
-                      {formatCompactUsd(a.ma_economics?.est_net_arr_usd || 0)}{" "}
-                      ARR
+                      {formatCompactUsd(a.ma_economics?.est_net_arr_usd || 0)}
                     </span>
                   </button>
                 ))}
-                {items.slice(0, 3).map((it: any) => (
+                {items.slice(0, 4).map((it: any) => (
                   <button
                     key={`trk-${it.keyword}`}
                     type="button"
                     onClick={() => openDetail(it.keyword, "arena")}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-blue-500/20 bg-blue-500/5 px-2 py-0.5 text-[11px] hover:bg-blue-500/15 transition-colors cursor-pointer"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border/75 bg-background/70 px-2 py-0.5 text-[11px] hover:border-blue-500/35 hover:bg-blue-500/[0.06] transition-colors cursor-pointer"
                   >
                     <span className="font-medium text-foreground">
                       #{it.keyword}
                     </span>
-                    <span className="font-mono font-semibold text-blue-500">
-                      {Number(it.opportunity_score || 0).toFixed(1)}分
+                    <span className="font-mono font-semibold text-blue-600 dark:text-blue-400">
+                      {Number(it.opportunity_score || 0).toFixed(1)}
                     </span>
                   </button>
                 ))}
               </div>
             ) : null}
 
-            {/* Explicit 3-Tier Data Provenance Audit Bar */}
-            <DataProvenanceDisclosureBar />
+            {/* Compact Executive Telemetry Ribbon (only on Tracks view so sub-views aren't duplicated) */}
+            {isTracksView ? (
+              <section className="grid grid-cols-2 gap-2 sm:gap-2.5 lg:grid-cols-4">
+                <Card className="group relative overflow-hidden">
+                  <div className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-emerald-500/70 via-teal-400/50 to-transparent" />
+                  <CardContent className="p-3 sm:p-3.5 space-y-1">
+                    <div className="flex items-center justify-between gap-1 text-[10.5px] sm:text-[11px] font-medium text-muted-foreground">
+                      <span className="truncate">当前年化总收入池</span>
+                      <span className="hidden sm:inline-flex">
+                        <ProvenanceBadge tier="estimated" />
+                      </span>
+                    </div>
+                    <div className="font-mono text-base sm:text-xl font-bold tracking-tight text-emerald-600 dark:text-emerald-400 tabular-nums">
+                      {formatCompactUsd(macroMetrics.totalAnnualizedRevMid)}
+                      <span className="ml-1 text-[10.5px] sm:text-[11px] font-normal text-muted-foreground">
+                        / 年
+                      </span>
+                    </div>
+                    <div className="text-[10.5px] sm:text-[11px] text-muted-foreground tabular-nums truncate">
+                      均 {formatCompactUsd(macroMetrics.avgRev)}/m ·{" "}
+                      {macroMetrics.highRevCount} 条 ≥$25k
+                    </div>
+                  </CardContent>
+                </Card>
 
-            {/* Executive Alpha Macro Telemetry Ribbon */}
-            <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <Card className="bg-card/80">
-                <CardContent className="p-3.5 space-y-1">
-                  <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-muted-foreground">
-                    <span className="truncate">赛道年化总收入池 (Top-5)</span>
-                    <ProvenanceBadge tier="estimated" />
-                  </div>
-                  <div className="font-mono text-xl font-bold tracking-tight text-emerald-700 dark:text-emerald-400 tabular-nums">
-                    {formatCompactUsd(macroMetrics.totalAnnualizedRevMid)}
-                    <span className="ml-1 text-xs font-normal text-muted-foreground">
-                      / 年
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-muted-foreground tabular-nums">
-                    均值 {formatCompactUsd(macroMetrics.avgRev)}/月 · 纯订{" "}
-                    {formatCompactUsd(macroMetrics.totalSubMrrMid)}/月 ·{" "}
-                    {macroMetrics.highRevCount} 条 ≥$25k/月
-                  </div>
-                </CardContent>
-              </Card>
+                <Card
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => applyPreset("must_follow")}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") applyPreset("must_follow");
+                  }}
+                  className="group relative overflow-hidden cursor-pointer hover:border-emerald-500/40 active:scale-[0.99] transition-all"
+                >
+                  <div className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-violet-500/60 via-emerald-400/50 to-transparent opacity-70 group-hover:opacity-100 transition-opacity" />
+                  <CardContent className="p-3 sm:p-3.5 space-y-1">
+                    <div className="flex items-center justify-between gap-1 text-[10.5px] sm:text-[11px] font-medium text-muted-foreground">
+                      <span className="truncate">S/A 优先调研赛道</span>
+                      <span className="hidden sm:inline-flex">
+                        <ProvenanceBadge tier="ai" />
+                      </span>
+                    </div>
+                    <div className="flex items-baseline justify-between gap-1">
+                      <div className="font-mono text-base sm:text-xl font-bold tracking-tight tabular-nums">
+                        {macroMetrics.saCount || macroMetrics.blueOceanCount}
+                        <span className="ml-1 text-[10.5px] sm:text-[11px] font-normal text-muted-foreground">
+                          条高潜
+                        </span>
+                      </div>
+                      <ArrowUpRight className="size-3.5 text-muted-foreground shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-emerald-500" />
+                    </div>
+                    <div className="text-[10.5px] sm:text-[11px] text-muted-foreground truncate">
+                      已排除硬件强绑与巨头垄断
+                    </div>
+                  </CardContent>
+                </Card>
 
-              <Card
-                role="button"
-                tabIndex={0}
-                onClick={() => applyPreset("must_follow")}
-                className="cursor-pointer bg-card/80 transition-colors hover:border-emerald-500/40"
-              >
-                <CardContent className="p-3.5 space-y-1">
-                  <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-muted-foreground">
-                    <span className="truncate">🟢 S/A 优先调研赛道</span>
-                    <ProvenanceBadge tier="ai" />
-                  </div>
-                  <div className="font-mono text-xl font-bold tracking-tight tabular-nums">
-                    {items.filter(
-                      (x: any) =>
-                        x.replicability?.grade === "S" ||
-                        x.replicability?.grade === "A"
-                    ).length || macroMetrics.blueOceanCount}
-                    <span className="ml-1.5 text-xs font-normal text-muted-foreground">
-                      条高可行标的
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-muted-foreground">
-                    六维连续模型 · 已排除硬件绑定与巨头垄断 →
-                  </div>
-                </CardContent>
-              </Card>
+                <Card
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setViewMode("apps")}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") setViewMode("apps");
+                  }}
+                  className="group relative overflow-hidden cursor-pointer hover:border-blue-500/40 active:scale-[0.99] transition-all"
+                >
+                  <div className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-blue-500/65 via-sky-400/40 to-transparent opacity-70 group-hover:opacity-100 transition-opacity" />
+                  <CardContent className="p-3 sm:p-3.5 space-y-1">
+                    <div className="flex items-center justify-between gap-1 text-[10.5px] sm:text-[11px] font-medium text-muted-foreground">
+                      <span className="truncate">全球真机应用总库</span>
+                      <span className="hidden sm:inline-flex">
+                        <ProvenanceBadge tier="official" />
+                      </span>
+                    </div>
+                    <div className="flex items-baseline justify-between gap-1">
+                      <div className="font-mono text-base sm:text-xl font-bold tracking-tight tabular-nums">
+                        {formatCompactCount(stats?.total_unique_apps || 5614)}
+                        <span className="ml-1 text-[10.5px] sm:text-[11px] font-normal text-muted-foreground">
+                          +实时
+                        </span>
+                      </div>
+                      <ArrowUpRight className="size-3.5 text-muted-foreground shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-blue-500" />
+                    </div>
+                    <div className="text-[10.5px] sm:text-[11px] text-muted-foreground truncate">
+                      搜任意 App 直看 L5 内购
+                    </div>
+                  </CardContent>
+                </Card>
 
-              <Card
-                role="button"
-                tabIndex={0}
-                onClick={() => setViewMode("apps")}
-                className="cursor-pointer bg-card/80 transition-colors hover:border-blue-500/40"
-              >
-                <CardContent className="p-3.5 space-y-1">
-                  <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-muted-foreground">
-                    <span className="truncate">📱 全球真机应用总库</span>
-                    <ProvenanceBadge tier="official" />
-                  </div>
-                  <div className="font-mono text-xl font-bold tracking-tight tabular-nums">
-                    {formatCompactCount(stats?.total_unique_apps || 5614)}
-                    <span className="ml-1.5 text-xs font-normal text-muted-foreground">
-                      款入库 + 全网实时
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-muted-foreground">
-                    搜任意 App 名 / ID / 链接直看 L5 内购与曲线 →
-                  </div>
-                </CardContent>
-              </Card>
+                <Card
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setViewMode("movers")}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") setViewMode("movers");
+                  }}
+                  className="group relative overflow-hidden cursor-pointer hover:border-emerald-500/40 active:scale-[0.99] transition-all"
+                >
+                  <div className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-amber-500/60 via-emerald-500/50 to-transparent opacity-70 group-hover:opacity-100 transition-opacity" />
+                  <CardContent className="p-3 sm:p-3.5 space-y-1">
+                    <div className="flex items-center justify-between gap-1 text-[10.5px] sm:text-[11px] font-medium text-muted-foreground">
+                      <span className="truncate">竞品异动时序快照</span>
+                      <span className="hidden sm:inline-flex">
+                        <ProvenanceBadge tier="official" />
+                      </span>
+                    </div>
+                    <div className="flex items-baseline justify-between gap-1">
+                      <div className="font-mono text-base sm:text-xl font-bold tracking-tight tabular-nums">
+                        {formatCompactCount(
+                          snapTelemetry?.total_snapshot_rows || 7167
+                        )}
+                        <span className="ml-1 text-[10.5px] sm:text-[11px] font-normal text-muted-foreground">
+                          截面
+                        </span>
+                      </div>
+                      <ArrowUpRight className="size-3.5 text-muted-foreground shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-emerald-500" />
+                    </div>
+                    <div className="text-[10.5px] sm:text-[11px] text-muted-foreground truncate">
+                      改价 · 黑马 · 差评三引擎
+                    </div>
+                  </CardContent>
+                </Card>
+              </section>
+            ) : null}
 
-              <Card
-                role="button"
-                tabIndex={0}
-                onClick={() => setViewMode("movers")}
-                className="cursor-pointer bg-card/80 transition-colors hover:border-emerald-500/40"
-              >
-                <CardContent className="p-3.5 space-y-1">
-                  <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-muted-foreground">
-                    <span className="truncate">⚡ 竞品异动时序快照</span>
-                    <ProvenanceBadge tier="official" />
-                  </div>
-                  <div className="font-mono text-xl font-bold tracking-tight tabular-nums">
-                    {snapTelemetry?.total_snapshot_rows || 7167}
-                    <span className="ml-1.5 text-xs font-normal text-muted-foreground">
-                      条实测快照
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-muted-foreground">
-                    改价监控 · 黑马破圈 · 差评雪崩三引擎巡航 →
-                  </div>
-                </CardContent>
-              </Card>
-            </section>
-
-            {/* View Switcher & 1-Click Institutional Strategy Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {[
-                  { id: "all", label: "全部已扫赛道" },
-                  { id: "must_follow", label: "🟢 S/A级优先调研" },
-                  { id: "blue_ocean", label: "💎 蓝海狙击 (≥65分·低拥挤)" },
-                  { id: "cash_cow", label: "💰 现金流富矿 (总月入 ≥$25k)" },
-                  { id: "pain_snipe", label: "🔥 老品口碑崩盘" },
-                  { id: "locale_arb", label: "🌍 德日法西跨区套利" },
-                ].map((p) => (
-                  <Button
-                    key={p.id}
-                    variant={
-                      activePreset === p.id &&
-                      (viewMode === "table" || viewMode === "cards")
-                        ? "default"
-                        : "outline"
-                    }
-                    size="xs"
-                    onClick={() => applyPreset(p.id)}
-                  >
-                    {p.label}
-                  </Button>
-                ))}
-              </div>
-
-              <div className="overflow-x-auto max-w-full">
-                <SegmentedTabs
-                  ariaLabel="切换工作台主视图"
-                  items={VIEW_MODE_ITEMS}
-                  value={viewMode}
-                  onValueChange={(v) => setViewMode(v as TerminalViewMode)}
-                />
-              </div>
-            </div>
-
+            {/* Active Workspace View */}
             {viewMode === "apps" ? (
-              /* ============================================================
-               * VIEW 7: GLOBAL 5,614+ APP DIRECTORY & LIVE APPLE STORE EXPLORER
-               * ============================================================ */
               <AppDirectoryView
                 apps={appsDirData.items}
                 totalIndexedApps={Number(stats?.total_unique_apps || 5614)}
@@ -2129,847 +2441,39 @@ function RadarHomePage() {
                 onToggleCompareApp={toggleCompareApp}
               />
             ) : viewMode === "movers" ? (
-              /* ============================================================
-               * VIEW 4: 7–30D COMPETITOR ANOMALY & BREAKOUT SURGE RADAR
-               * ============================================================ */
-              <div className="space-y-3.5">
-                <Card>
-                  <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="text-sm font-semibold tracking-tight">
-                          ⚡ 竞品评分数与榜单名次 7–30 天异动监控榜（Movers & Shakers Radar）
-                        </h2>
-                        {category !== "ALL" ? (
-                          <Badge variant="blue">{category}</Badge>
-                        ) : null}
-                      </div>
-                      <p className="text-xs text-muted-foreground">
-                        基于 D1{" "}
-                        <code className="rounded bg-muted px-1 py-0.5 font-mono">
-                          app_snapshots
-                        </code>{" "}
-                        与{" "}
-                        <code className="rounded bg-muted px-1 py-0.5 font-mono">
-                          radar_anomalies
-                        </code>{" "}
-                        多日截面，追踪付费墙改价、黑马起量与差评雪崩；点击任意竞品可打开 360° 双轴曲线与内购审计
-                      </p>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      {snapTelemetry ? (
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                          <Badge
-                            variant="secondary"
-                            className="font-mono tabular-nums"
-                          >
-                            采样窗口：
-                            {snapTelemetry.earliest_date || "--"} →{" "}
-                            {snapTelemetry.latest_date || "--"}
-                          </Badge>
-                          <Badge
-                            variant="outline"
-                            className="font-mono tabular-nums"
-                          >
-                            {snapTelemetry.distinct_dates || 0} 天截面 ·{" "}
-                            {formatCompactCount(
-                              snapTelemetry.total_snapshot_rows || 0
-                            )}{" "}
-                            条记录
-                          </Badge>
-                          <Badge
-                            variant={
-                              Number(
-                                snapTelemetry.multi_day_valid_rating_apps ?? 0
-                              ) > 0
-                                ? "emerald"
-                                : "amber"
-                            }
-                            title={snapTelemetry.time_series_maturity?.note || ""}
-                            className="font-mono tabular-nums"
-                          >
-                            有效多日评分：
-                            {snapTelemetry.multi_day_valid_rating_apps ??
-                              snapTelemetry.multi_point_valid_rating_apps ??
-                              0}{" "}
-                            款
-                            {snapTelemetry.valid_rating_coverage_pct !==
-                            undefined
-                              ? ` (${snapTelemetry.valid_rating_coverage_pct}%)`
-                              : ""}
-                          </Badge>
-                          {snapTelemetry.time_series_maturity ? (
-                            <Badge
-                              variant={
-                                snapTelemetry.time_series_maturity.is_mature
-                                  ? "emerald"
-                                  : "amber"
-                              }
-                              title={snapTelemetry.time_series_maturity.note}
-                              className="font-mono tabular-nums"
-                            >
-                              {snapTelemetry.time_series_maturity.label}
-                            </Badge>
-                          ) : null}
-                        </div>
-                      ) : null}
-
-                      <Button
-                        size="sm"
-                        loading={capturingSnapshots}
-                        onClick={captureFreshSnapshots}
-                      >
-                        <Camera className="size-3.5" />
-                        立即采集今日实时快照
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-
-                {/* P2 3-Engine Live Anomaly Alerts Deck (`PRICE_CHANGE`, `DARK_HORSE_BREAKOUT`, `REVIEW_CRASH_SPIKE`) */}
-                {anomaliesData.items.length > 0 || anomalyFilter !== "ALL" ? (
-                  <Card className="border-amber-500/25 bg-amber-500/[0.025]">
-                    <CardContent className="p-3.5 space-y-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <AlertTriangle className="size-4 text-amber-500" />
-                          <span className="text-xs font-semibold">
-                            🚨 P2 时序巡航三引擎异动预警流（{anomaliesData.items.length} 条）
-                          </span>
-                        </div>
-                        <SegmentedTabs
-                          ariaLabel="P2三引擎异动类型过滤"
-                          size="sm"
-                          items={ANOMALY_TYPE_TABS}
-                          value={anomalyFilter}
-                          onValueChange={setAnomalyFilter}
-                        />
-                      </div>
-
-                      {anomaliesData.items.length === 0 ? (
-                        <div className="py-3 text-xs text-muted-foreground">
-                          当前异动子类型暂无告警记录，可切换至「全部预警」。
-                        </div>
-                      ) : (
-                        <div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
-                          {anomaliesData.items.slice(0, 6).map((anom: any) => {
-                            const meta = ANOMALY_TYPE_META[anom.anomaly_type] || {
-                              label: anom.anomaly_type,
-                              variant: "blue" as const,
-                            };
-                            return (
-                              <div
-                                key={anom.anomaly_id}
-                                onClick={() =>
-                                  setActiveMoverApp({
-                                    app_id: anom.app_id,
-                                    name: anom.app_name,
-                                    icon_url_100: anom.icon_url_100,
-                                    store_url: anom.store_url,
-                                    rating: anom.rating,
-                                    rating_count: anom.rating_count,
-                                  })
-                                }
-                                className="flex items-start gap-2.5 rounded-lg border border-border/80 bg-card/90 p-2.5 text-xs transition-colors hover:border-emerald-500/40 hover:bg-accent/35 cursor-pointer"
-                              >
-                                {anom.icon_url_100 ? (
-                                  <img
-                                    src={anom.icon_url_100}
-                                    alt=""
-                                    className="size-8 shrink-0 rounded-md border border-border/70 object-cover"
-                                    loading="lazy"
-                                  />
-                                ) : null}
-                                <div className="min-w-0 flex-1 space-y-1">
-                                  <div className="flex items-center justify-between gap-1.5">
-                                    <Badge
-                                      variant={meta.variant}
-                                      className="px-1.5 py-0 text-[9.5px]"
-                                    >
-                                      {meta.label}
-                                    </Badge>
-                                    <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                                      {anom.detected_date}
-                                    </span>
-                                  </div>
-                                  <div className="truncate font-semibold text-foreground">
-                                    {anom.app_name || `App #${anom.app_id}`}
-                                  </div>
-                                  <div className="line-clamp-1 text-[11px] text-muted-foreground">
-                                    {anom.headline}
-                                  </div>
-                                  {anom.primary_keyword ? (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        openDetail(
-                                          anom.primary_keyword,
-                                          "competitors"
-                                        );
-                                      }}
-                                      className="inline-flex items-center gap-1 font-mono text-[10px] text-blue-600 hover:underline dark:text-blue-400 cursor-pointer"
-                                    >
-                                      #{anom.primary_keyword}
-                                      {anom.asa_popularity
-                                        ? ` (SP ${anom.asa_popularity})`
-                                        : ""}
-                                    </button>
-                                  ) : null}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </CardContent>
-                  </Card>
-                ) : null}
-
-                {/* Movers Filter Bar */}
-                <Card>
-                  <CardContent className="flex flex-wrap items-center justify-between gap-2.5 p-3">
-                    <SegmentedTabs
-                      ariaLabel="异动预警类型筛选"
-                      items={MOVER_ALERT_ITEMS}
-                      value={moverAlert}
-                      onValueChange={setMoverAlert}
-                    />
-
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <SegmentedTabs
-                        ariaLabel="监控时间跨度"
-                        size="sm"
-                        items={MOVER_WINDOW_ITEMS}
-                        value={moverDays}
-                        onValueChange={setMoverDays}
-                      />
-                      <span className="text-xs text-muted-foreground">
-                        命中{" "}
-                        <strong className="font-mono text-foreground tabular-nums">
-                          {moversData.items.length}
-                        </strong>{" "}
-                        款异动竞品
-                      </span>
-                    </div>
-                  </CardContent>
-                </Card>
-
-                {loadingMovers ? (
-                  <div className="flex items-center justify-center py-20 text-muted-foreground">
-                    <Loader2 className="size-6 animate-spin" />
-                  </div>
-                ) : moversData.items.length === 0 ? (
-                  <Card>
-                    <CardContent className="py-12 text-center space-y-2.5">
-                      <div className="text-sm font-semibold">
-                        当前异动筛选条件下暂无命中竞品
-                      </div>
-                      <p className="text-xs text-muted-foreground">
-                        可切换至「全部异动预警」或点击上方「立即采集今日实时快照」写入最新时间截面。
-                      </p>
-                      <div className="flex justify-center gap-2">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => {
-                            setMoverAlert("ALL");
-                            setCategory("ALL");
-                          }}
-                        >
-                          查看全部异动
-                        </Button>
-                        <Button
-                          size="sm"
-                          loading={capturingSnapshots}
-                          onClick={captureFreshSnapshots}
-                        >
-                          <Camera className="size-3.5" />
-                          采集今日实时快照
-                        </Button>
-                      </div>
-                    </CardContent>
-                  </Card>
-                ) : (
-                  <Card className="overflow-hidden">
-                    <div className="max-h-[72vh] overflow-auto">
-                      <table className="w-full border-collapse text-left text-xs">
-                        <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur">
-                          <tr className="border-b border-border text-[11px] font-medium text-muted-foreground">
-                            <th className="py-2.5 pl-4 pr-2 w-10">#</th>
-                            <th className="py-2.5 px-2.5">异动竞品 & 厂牌</th>
-                            <th className="py-2.5 px-2.5 w-28">⚡ 飙升指数</th>
-                            <th className="py-2.5 px-2.5">命中异动信号</th>
-                            <th className="py-2.5 px-2.5 text-right">
-                              评分数增量 & 日增速
-                            </th>
-                            <th className="py-2.5 px-2.5">榜单 & 搜词跃迁</th>
-                            <th className="py-2.5 px-2.5 text-right">
-                              快照趋势曲线
-                            </th>
-                            <th className="py-2.5 px-2.5 text-right">
-                              估算总月收入
-                            </th>
-                            <th className="py-2.5 pl-2 pr-4 text-right">
-                              关联赛道解剖
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-border/60">
-                          {moversData.items.map((m: any, idx: number) => {
-                            const surge = Number(m.surge_score || 0);
-                            const alerts: string[] = m.alerts || [];
-                            const rev = m.revenue_estimate;
-
-                            return (
-                              <tr
-                                key={m.app_id}
-                                onClick={() => setActiveMoverApp(m)}
-                                title="点击弹出该竞品 360° 评分数、榜单名次、L5 内购与发版双轴趋势图"
-                                className="group cursor-pointer transition-colors hover:bg-accent/45"
-                              >
-                                <td className="py-2.5 pl-4 pr-2 font-mono text-[11px] text-muted-foreground tabular-nums">
-                                  {idx + 1}
-                                </td>
-
-                                <td className="py-2.5 px-2.5 max-w-[260px]">
-                                  <div className="flex items-center gap-2.5 min-w-0">
-                                    {m.icon_url_100 ? (
-                                      <img
-                                        src={m.icon_url_100}
-                                        loading="lazy"
-                                        alt=""
-                                        className="size-8 shrink-0 rounded-lg border border-border/70 object-cover"
-                                      />
-                                    ) : null}
-                                    <div className="min-w-0">
-                                      <div className="flex items-center gap-1">
-                                        <a
-                                          href={m.store_url || "#"}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          onClick={(e) => e.stopPropagation()}
-                                          className="truncate font-semibold text-foreground hover:text-blue-600 hover:underline dark:hover:text-blue-400"
-                                        >
-                                          {m.name}
-                                        </a>
-                                        <ExternalLink className="size-3 shrink-0 text-muted-foreground opacity-70" />
-                                      </div>
-                                      <div className="truncate text-[10.5px] text-muted-foreground tabular-nums">
-                                        {m.primary_genre || "App"} ·{" "}
-                                        {m.seller_name || "未知开发者"}
-                                        {m.age_days !== null &&
-                                        m.age_days !== undefined
-                                          ? ` · 上线 ${m.age_days}d`
-                                          : ""}
-                                      </div>
-                                    </div>
-                                  </div>
-                                </td>
-
-                                <td className="py-2.5 px-2.5">
-                                  <div className="flex items-center gap-2">
-                                    <span
-                                      className={cn(
-                                        "inline-flex w-10 justify-center rounded border px-1 py-0.5 font-mono text-[11px] font-bold tabular-nums",
-                                        scoreColorClass(surge, false)
-                                      )}
-                                    >
-                                      {surge.toFixed(1)}
-                                    </span>
-                                    <div className="w-12 hidden sm:block">
-                                      <Progress
-                                        value={surge}
-                                        max={100}
-                                        indicatorClassName={
-                                          surge >= 70
-                                            ? "bg-emerald-500"
-                                            : surge >= 50
-                                              ? "bg-blue-500"
-                                              : "bg-amber-500"
-                                        }
-                                      />
-                                    </div>
-                                  </div>
-                                </td>
-
-                                <td className="py-2.5 px-2.5">
-                                  <div className="flex flex-wrap gap-1">
-                                    {alerts.map((ak) => {
-                                      const meta = MOVER_ALERT_META[ak] || {
-                                        text: ak,
-                                        variant: "secondary" as const,
-                                      };
-                                      return (
-                                        <Badge
-                                          key={ak}
-                                          variant={meta.variant}
-                                          className="px-1.5 py-0 text-[10px]"
-                                        >
-                                          {meta.text}
-                                        </Badge>
-                                      );
-                                    })}
-                                  </div>
-                                </td>
-
-                                <td className="py-2.5 px-2.5 text-right font-mono tabular-nums">
-                                  {m.rating_delta !== null &&
-                                  m.rating_delta > 0 ? (
-                                    <div className="font-semibold text-emerald-700 dark:text-emerald-400">
-                                      +{formatCompactCount(m.rating_delta)} 评
-                                      {m.rating_growth_pct > 0
-                                        ? ` (+${m.rating_growth_pct}%)`
-                                        : ""}
-                                    </div>
-                                  ) : (
-                                    <div className="font-medium text-foreground">
-                                      {m.rating ?? "-"}★ (
-                                      {formatCompactCount(m.rating_count || 0)})
-                                    </div>
-                                  )}
-                                  <div className="text-[10.5px] text-muted-foreground">
-                                    {m.daily_rating_velocity !== null &&
-                                    m.daily_rating_velocity !== undefined
-                                      ? `日均 +${m.daily_rating_velocity} 评/天`
-                                      : "待累积跨日评分"}
-                                  </div>
-                                </td>
-
-                                <td className="py-2.5 px-2.5 font-mono text-[11px] tabular-nums">
-                                  <div className="space-y-0.5">
-                                    {m.is_new_chart_entry &&
-                                    m.best_chart_rank ? (
-                                      <div className="font-semibold text-violet-600 dark:text-violet-400">
-                                        🆕 新晋冲榜 #{m.best_chart_rank}
-                                      </div>
-                                    ) : m.chart_rank_delta > 0 &&
-                                      m.best_chart_rank ? (
-                                      <div className="font-semibold text-emerald-700 dark:text-emerald-400">
-                                        ▲ +{m.chart_rank_delta} 名 (#
-                                        {m.best_chart_rank})
-                                      </div>
-                                    ) : m.best_chart_rank ? (
-                                      <div className="text-foreground">
-                                        {formatChartFeedShort(
-                                          m.best_chart_type
-                                        )}{" "}
-                                        #{m.best_chart_rank}
-                                      </div>
-                                    ) : (
-                                      <div className="text-muted-foreground">
-                                        未进 Top 50 榜
-                                      </div>
-                                    )}
-
-                                    {m.search_rank_delta > 0 ? (
-                                      <div className="text-[10px] text-amber-600 dark:text-amber-400">
-                                        搜词 ▲ +{m.search_rank_delta} 名 (现 #
-                                        {m.best_search_rank})
-                                      </div>
-                                    ) : m.best_search_rank ? (
-                                      <div className="text-[10px] text-muted-foreground">
-                                        核心词位 #{m.best_search_rank}
-                                      </div>
-                                    ) : null}
-                                  </div>
-                                </td>
-
-                                <td className="py-2.5 px-2.5 text-right">
-                                  <TrendSparkline
-                                    points={m.sparkline || []}
-                                    velocityFallback={Number(
-                                      m.daily_rating_velocity || 0
-                                    )}
-                                  />
-                                </td>
-
-                                <td className="py-2.5 px-2.5 text-right font-mono tabular-nums">
-                                  {rev && rev.total_monthly_revenue_mid > 0 ? (
-                                    <div>
-                                      <div className="font-semibold text-emerald-700 dark:text-emerald-400">
-                                        {formatCompactUsd(
-                                          rev.total_monthly_revenue_low
-                                        )}
-                                        –
-                                        {formatCompactUsd(
-                                          rev.total_monthly_revenue_high
-                                        )}
-                                      </div>
-                                      <div className="text-[10px] text-muted-foreground">
-                                        {rev.subscription_mrr_mid > 0
-                                          ? `纯订 ${formatCompactUsd(rev.subscription_mrr_mid)} · `
-                                          : "买断 · "}
-                                        {formatCompactCount(
-                                          rev.monthly_downloads_mid
-                                        )}{" "}
-                                        下载/月
-                                      </div>
-                                    </div>
-                                  ) : (
-                                    <span className="text-[11px] text-muted-foreground">
-                                      {rev?.monthly_downloads_mid > 0
-                                        ? `${formatCompactCount(rev.monthly_downloads_mid)} 下载/月`
-                                        : "-"}
-                                    </span>
-                                  )}
-                                </td>
-
-                                <td
-                                  className="py-2.5 pl-2 pr-4 text-right"
-                                  onClick={(e) => e.stopPropagation()}
-                                >
-                                  <div className="inline-flex items-center gap-1">
-                                    <Button
-                                      variant="secondary"
-                                      size="xs"
-                                      onClick={() => setActiveMoverApp(m)}
-                                      title="查看 360° 应用拆解与 30 天双轴曲线"
-                                    >
-                                      360°拆解
-                                    </Button>
-                                    {m.top_keyword ? (
-                                      <>
-                                        <Button
-                                          variant="outline"
-                                          size="xs"
-                                          onClick={() =>
-                                            openDetail(
-                                              m.top_keyword,
-                                              "competitors"
-                                            )
-                                          }
-                                          title={`解剖关联机会词：${m.top_keyword}`}
-                                        >
-                                          <span className="max-w-[92px] truncate">
-                                            {m.top_keyword}
-                                          </span>
-                                        </Button>
-                                        <Button
-                                          variant="ghost"
-                                          size="xs"
-                                          title="打开独立深度估值报告页"
-                                          onClick={() =>
-                                            navigate({
-                                              to: "/opportunity/$keyword",
-                                              params: {
-                                                keyword: m.top_keyword,
-                                              },
-                                            })
-                                          }
-                                        >
-                                          <ArrowUpRight className="size-3.5" />
-                                        </Button>
-                                      </>
-                                    ) : null}
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </Card>
-                )}
-              </div>
+              <MoversRadarView
+                category={category}
+                moverDays={moverDays}
+                onMoverDaysChange={setMoverDays}
+                moverAlert={moverAlert}
+                onMoverAlertChange={setMoverAlert}
+                anomalyFilter={anomalyFilter}
+                onAnomalyFilterChange={setAnomalyFilter}
+                moversData={moversData}
+                anomaliesData={anomaliesData}
+                loading={loadingMovers}
+                capturingSnapshots={capturingSnapshots}
+                onCaptureSnapshots={captureFreshSnapshots}
+                onResetFilters={() => {
+                  setMoverAlert("ALL");
+                  setCategory("ALL");
+                }}
+                onSelectApp={(app) => setActiveMoverApp(app)}
+                onOpenTrackDossier={(kw) => openDetail(kw, "competitors")}
+                onOpenStandaloneTrack={(kw) =>
+                  navigate({ to: "/opportunity/$keyword", params: { keyword: kw } })
+                }
+              />
             ) : viewMode === "acquisitions" ? (
-              /* ============================================================
-               * VIEW 2B: DISTRESSED CASH-COW M&A & ASA CONQUEST RADAR
-               * ============================================================ */
-              <div className="space-y-3.5">
-                <Card className="border-amber-500/25 bg-amber-500/[0.03]">
-                  <CardContent className="space-y-3.5 p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <Crosshair className="size-4 text-amber-500" />
-                          <h2 className="text-sm font-semibold">
-                            断更现金牛并购 & ASA 品牌词截胡雷达 (Micro-PE Deal Sourcing)
-                          </h2>
-                          <Badge variant="amber">Acquire.com 级尽调</Badge>
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                          自动扫描美区已验证变现能力（评分数 ≥ 40 且含内购/付费/在榜），但陷入「长期断更 ≥ 150 天」或「近版评分塌方 &lt; 4.25★」的老牌现金牛 App，测算抄底收购估值与品牌词截胡最高出价上限。
-                        </p>
-                      </div>
-                      <SegmentedTabs
-                        ariaLabel="并购与截胡策略筛选"
-                        items={ACQ_STRATEGY_ITEMS}
-                        value={acqStrategy}
-                        onValueChange={setAcqStrategy}
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                      <div className="rounded-lg border border-border/70 bg-card/80 p-3">
-                        <div className="text-[11px] text-muted-foreground">
-                          合格受损现金牛标的
-                        </div>
-                        <div className="mt-1 font-mono text-lg font-bold tabular-nums">
-                          {acquisitionsData.summary?.total_qualified ??
-                            acquisitionsData.items.length}
-                        </div>
-                      </div>
-                      <div className="rounded-lg border border-border/70 bg-card/80 p-3">
-                        <div className="text-[11px] text-muted-foreground">
-                          🏦 独立厂牌抄底收购候选
-                        </div>
-                        <div className="mt-1 font-mono text-lg font-bold text-amber-500 tabular-nums">
-                          {acquisitionsData.summary?.buyout_candidates ?? 0}
-                        </div>
-                      </div>
-                      <div className="rounded-lg border border-border/70 bg-card/80 p-3">
-                        <div className="text-[11px] text-muted-foreground">
-                          🎯 ASA 品牌词截胡候选
-                        </div>
-                        <div className="mt-1 font-mono text-lg font-bold text-emerald-500 tabular-nums">
-                          {acquisitionsData.summary?.snipe_candidates ?? 0}
-                        </div>
-                      </div>
-                      <div className="rounded-lg border border-border/70 bg-card/80 p-3">
-                        <div className="text-[11px] text-muted-foreground">
-                          可猎杀受损总盘 (Net ARR)
-                        </div>
-                        <div className="mt-1 font-mono text-lg font-bold text-blue-500 tabular-nums">
-                          {formatCompactUsd(
-                            acquisitionsData.summary
-                              ?.total_distressed_net_arr_usd || 0
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-
-                {loadingAcquisitions ? (
-                  <Card>
-                    <CardContent className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
-                      <Loader2 className="size-4 animate-spin" />
-                      正在扫描全库断更现金牛与评分塌方标的…
-                    </CardContent>
-                  </Card>
-                ) : acquisitionsData.items.length === 0 ? (
-                  <Card>
-                    <CardContent className="py-14 text-center text-sm text-muted-foreground">
-                      当前筛选条件下暂无匹配的受损现金牛标的，可切换上方策略至「全部高潜猎物」。
-                    </CardContent>
-                  </Card>
-                ) : (
-                  <Card className="overflow-hidden">
-                    <div className="max-h-[72vh] overflow-auto">
-                      <table className="w-full border-collapse text-left text-xs">
-                        <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur">
-                          <tr className="border-b border-border text-[11px] font-medium text-muted-foreground">
-                            <th className="py-2.5 pl-4 pr-2">
-                              🍏 实测猎物 App / 厂牌
-                            </th>
-                            <th className="px-2 py-2.5">
-                              🧠 AI 剧本 & 🍏 断更/语系实测
-                            </th>
-                            <th className="px-2 py-2.5 text-right">
-                              📐 估算净流水 (Net ARR)
-                            </th>
-                            <th className="px-2 py-2.5 text-right">
-                              📐 抄底估值 (1.8–2.9x)
-                            </th>
-                            <th className="px-2 py-2.5 text-right">
-                              📐 翻新退出估值 (4.2x)
-                            </th>
-                            <th className="px-2 py-2.5 text-right">
-                              📐 ASA 截胡最高 CPT
-                            </th>
-                            <th className="py-2.5 pl-2 pr-4 text-right">
-                              尽调动作
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-border/60">
-                          {acquisitionsData.items.map((item: any) => {
-                            const econ = item.ma_economics || {};
-                            return (
-                              <tr
-                                key={item.app_id}
-                                className="hover:bg-muted/30 transition-colors cursor-pointer"
-                                onClick={() => setActiveMoverApp(item)}
-                              >
-                                <td className="py-3 pl-4 pr-2">
-                                  <div className="flex items-center gap-2.5">
-                                    {item.icon_url_100 ? (
-                                      <img
-                                        src={item.icon_url_100}
-                                        alt={item.name}
-                                        className="size-9 shrink-0 rounded-lg border border-border/60 object-cover"
-                                        loading="lazy"
-                                      />
-                                    ) : null}
-                                    <div className="min-w-0">
-                                      <div className="flex items-center gap-1.5">
-                                        <span className="font-semibold text-foreground truncate max-w-[200px]">
-                                          {item.name}
-                                        </span>
-                                        <Badge
-                                          variant="outline"
-                                          className="font-mono text-[10px]"
-                                        >
-                                          {item.deal_score}分
-                                        </Badge>
-                                      </div>
-                                      <div className="text-[11px] text-muted-foreground truncate max-w-[230px]">
-                                        {item.seller_name} ·{" "}
-                                        {item.studio_app_count || 1} 款产品 ·{" "}
-                                        {Number(item.rating || 0).toFixed(2)}★ (
-                                        {formatCompactCount(item.rating_count)})
-                                      </div>
-                                    </div>
-                                  </div>
-                                </td>
-                                <td className="px-2 py-3">
-                                  <div className="flex flex-wrap items-center gap-1">
-                                    <Badge
-                                      variant={
-                                        item.primary_playbook === "buyout"
-                                          ? "amber"
-                                          : "emerald"
-                                      }
-                                    >
-                                      {item.primary_playbook === "buyout"
-                                        ? "🏦 抄底并购"
-                                        : "🎯 词根截胡"}
-                                    </Badge>
-                                    {item.days_since_update >= 150 ? (
-                                      <Badge variant="rose">
-                                        断更 {item.days_since_update}天
-                                      </Badge>
-                                    ) : null}
-                                    {item.missing_tier1_locales?.length > 0 ? (
-                                      <Badge variant="blue">
-                                        缺 {item.missing_tier1_locales.length}{" "}
-                                        国本地化
-                                      </Badge>
-                                    ) : null}
-                                  </div>
-                                  <div className="mt-1 text-[11px] text-muted-foreground line-clamp-1 max-w-[270px]">
-                                    {item.diagnosis_summary}
-                                  </div>
-                                </td>
-                                <td className="px-2 py-3 text-right font-mono tabular-nums">
-                                  <MetricAuditTooltip
-                                    audit={buildAcquisitionAudit(item)}
-                                  >
-                                    <div className="text-right">
-                                      <div className="font-semibold text-foreground">
-                                        {formatCompactUsd(
-                                          econ.est_net_arr_usd || 0
-                                        )}
-                                      </div>
-                                      <div className="text-[10px] text-muted-foreground">
-                                        {item.has_iap_badge
-                                          ? "内购/订阅制"
-                                          : item.download_price > 0
-                                            ? `$${item.download_price} 买断`
-                                            : "广告/混合"}
-                                      </div>
-                                    </div>
-                                  </MetricAuditTooltip>
-                                </td>
-                                <td className="px-2 py-3 text-right font-mono tabular-nums">
-                                  <MetricAuditTooltip
-                                    audit={buildAcquisitionAudit(item)}
-                                  >
-                                    <div className="text-right">
-                                      <div className="font-semibold text-amber-500">
-                                        {formatCompactUsd(
-                                          econ.distressed_buyout_low_usd || 0
-                                        )}{" "}
-                                        –{" "}
-                                        {formatCompactUsd(
-                                          econ.distressed_buyout_high_usd || 0
-                                        )}
-                                      </div>
-                                      <div className="text-[10px] text-muted-foreground">
-                                        折价现金交割
-                                      </div>
-                                    </div>
-                                  </MetricAuditTooltip>
-                                </td>
-                                <td className="px-2 py-3 text-right font-mono tabular-nums">
-                                  <MetricAuditTooltip
-                                    audit={buildAcquisitionAudit(item)}
-                                  >
-                                    <div className="text-right">
-                                      <div className="font-semibold text-emerald-500">
-                                        {formatCompactUsd(
-                                          econ.turnaround_exit_valuation_usd ||
-                                            0
-                                        )}
-                                      </div>
-                                      <div className="text-[10px] text-emerald-600 dark:text-emerald-400">
-                                        {econ.value_creation_multiple || 2.1}x
-                                        翻新套利倍数
-                                      </div>
-                                    </div>
-                                  </MetricAuditTooltip>
-                                </td>
-                                <td className="px-2 py-3 text-right font-mono tabular-nums">
-                                  <MetricAuditTooltip
-                                    audit={buildAcquisitionAudit(item)}
-                                  >
-                                    <div className="text-right">
-                                      <div className="font-semibold text-blue-500">
-                                        $
-                                        {Number(
-                                          econ.asa_conquest_max_cpt_usd || 0
-                                        ).toFixed(2)}
-                                      </div>
-                                      {item.top_keyword ? (
-                                        <div className="text-[10px] text-muted-foreground truncate max-w-[120px] ml-auto">
-                                          #{item.top_keyword}
-                                        </div>
-                                      ) : null}
-                                    </div>
-                                  </MetricAuditTooltip>
-                                </td>
-                                <td
-                                  className="py-3 pl-2 pr-4 text-right"
-                                  onClick={(e) => e.stopPropagation()}
-                                >
-                                  <div className="inline-flex items-center gap-1">
-                                    <Button
-                                      variant="outline"
-                                      size="xs"
-                                      onClick={() => setActiveMoverApp(item)}
-                                    >
-                                      <Activity className="size-3 text-emerald-500" />
-                                      360°拆解
-                                    </Button>
-                                    {item.top_keyword ? (
-                                      <Button
-                                        variant="ghost"
-                                        size="xs"
-                                        onClick={() =>
-                                          openDetail(item.top_keyword, "arena")
-                                        }
-                                      >
-                                        攻防场
-                                      </Button>
-                                    ) : null}
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </Card>
-                )}
-              </div>
+              <AcquisitionsRadarView
+                acqStrategy={acqStrategy}
+                onAcqStrategyChange={setAcqStrategy}
+                acquisitionsData={acquisitionsData}
+                loading={loadingAcquisitions}
+                onSelectApp={(app) => setActiveMoverApp(app)}
+                onOpenTrackArena={(kw) => openDetail(kw, "arena")}
+              />
             ) : viewMode === "portfolio" ? (
-              /* ============================================================
-               * VIEW 2C: VENTURE PORTFOLIO & CAPITAL ALLOCATOR SANDBOX
-               * ============================================================ */
               <VenturePortfolioView
                 allItems={items}
                 shortlistKeywords={shortlistKeywords}
@@ -2983,359 +2487,311 @@ function RadarHomePage() {
                 }
               />
             ) : viewMode === "empires" ? (
-              /* ============================================================
-               * VIEW 3: MULTI-APP STUDIO EMPIRE RADAR
-               * ============================================================ */
-              <div className="space-y-3.5">
-                <Card>
-                  <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
-                    <div>
-                      <h2 className="text-sm font-semibold tracking-tight">
-                        🐋 App Store 多包矩阵工作室帝国榜（Roll-up & Studio Intelligence）
-                      </h2>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        聚合同一开发者账号（`artist_id`）名下多款产品，测算厂牌合计估算总月收入、纯订阅 MRR、年化总收入及评分低于 4.1★ 的可截胡老品数；点击任意旗下应用行可打开 360° 详情弹窗
-                      </p>
-                    </div>
-                    <Badge variant="violet" className="font-mono tabular-nums">
-                      共识别 {empires.length} 家头部多包厂牌
-                    </Badge>
-                  </CardContent>
-                </Card>
-
-                {loadingEmpires ? (
-                  <div className="flex items-center justify-center py-20 text-muted-foreground">
-                    <Loader2 className="size-6 animate-spin" />
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-2">
-                    {empires.map((emp, idx) => (
-                      <Card
-                        key={emp.artist_id}
-                        className="transition-colors hover:border-foreground/25"
-                      >
-                        <CardHeader className="pb-2.5">
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="min-w-0 space-y-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-mono text-xs font-bold text-muted-foreground">
-                                  #{idx + 1}
-                                </span>
-                                {emp.artist_view_url ? (
-                                  <a
-                                    href={emp.artist_view_url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 truncate text-sm font-semibold text-blue-600 hover:underline dark:text-blue-400"
-                                  >
-                                    {emp.studio_name}
-                                    <ExternalLink className="size-3 shrink-0" />
-                                  </a>
-                                ) : (
-                                  <strong className="truncate text-sm">
-                                    {emp.studio_name}
-                                  </strong>
-                                )}
-                                {emp.seller_url ? (
-                                  <a
-                                    href={emp.seller_url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="text-[11px] text-muted-foreground hover:text-foreground"
-                                  >
-                                    官网 ↗
-                                  </a>
-                                ) : null}
-                              </div>
-                              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums">
-                                <span>旗下入库 {emp.app_count} 款应用</span>
-                                <span>·</span>
-                                <span>
-                                  累计 {formatCompactCount(emp.total_ratings)}{" "}
-                                  条评分
-                                </span>
-                                {emp.avg_rating ? (
-                                  <>
-                                    <span>·</span>
-                                    <span>均分 {emp.avg_rating}★</span>
-                                  </>
-                                ) : null}
-                                {emp.genres?.length ? (
-                                  <>
-                                    <span>·</span>
-                                    <span>
-                                      {emp.genres.slice(0, 2).join(" / ")}
-                                    </span>
-                                  </>
-                                ) : null}
-                              </div>
-                            </div>
-
-                            <div className="shrink-0 text-right">
-                              <div className="font-mono text-sm font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                                {emp.studio_total_monthly_revenue_mid > 0
-                                  ? `${formatCompactUsd(emp.studio_total_monthly_revenue_low)}–${formatCompactUsd(emp.studio_total_monthly_revenue_high)}/月`
-                                  : `${formatCompactCount(emp.studio_monthly_downloads_mid)} 下载/月`}
-                              </div>
-                              <div className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                                {emp.studio_annualized_revenue_mid > 0
-                                  ? `年化约 ${formatCompactUsd(emp.studio_annualized_revenue_mid)}${emp.studio_subscription_mrr_mid > 0 ? ` · 纯订 ${formatCompactUsd(emp.studio_subscription_mrr_mid)}/m` : ""}`
-                                  : "部分内购待 L5 深抓"}
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="flex flex-wrap gap-1.5 pt-1">
-                            {emp.charted_app_count > 0 ? (
-                              <Badge variant="violet">
-                                🏆 {emp.charted_app_count} 款在榜
-                              </Badge>
-                            ) : null}
-                            {emp.vulnerable_app_count > 0 ? (
-                              <Badge variant="rose">
-                                🎯 {emp.vulnerable_app_count} 款低分/断更可截胡
-                              </Badge>
-                            ) : null}
-                          </div>
-                        </CardHeader>
-
-                        <CardContent>
-                          <div className="divide-y divide-border/60 rounded-lg border border-border/70 bg-muted/25">
-                            {(emp.apps || []).slice(0, 6).map((app: any) => {
-                              const openAppModal = () =>
-                                setActiveMoverApp({
-                                  ...app,
-                                  seller_name:
-                                    app.seller_name || emp.studio_name,
-                                });
-                              return (
-                                <div
-                                  key={app.app_id}
-                                  role="button"
-                                  tabIndex={0}
-                                  onClick={openAppModal}
-                                  onKeyDown={(e) => {
-                                    if (e.key === "Enter" || e.key === " ") {
-                                      e.preventDefault();
-                                      openAppModal();
-                                    }
-                                  }}
-                                  title="点击查看 360° 评分数、榜单排名、内购与版本树趋势"
-                                  className="group flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs transition-colors hover:bg-accent/55 cursor-pointer outline-none"
-                                >
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    {app.icon_url_100 ? (
-                                      <img
-                                        src={app.icon_url_100}
-                                        loading="lazy"
-                                        alt=""
-                                        className="size-5 shrink-0 rounded border border-border/60 object-cover"
-                                      />
-                                    ) : null}
-                                    <a
-                                      href={app.store_url || "#"}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      onClick={(e) => e.stopPropagation()}
-                                      className="truncate font-medium group-hover:text-blue-600 hover:underline dark:group-hover:text-blue-400"
-                                    >
-                                      {app.name}
-                                    </a>
-                                    {app.rating && Number(app.rating) < 4.0 ? (
-                                      <Badge
-                                        variant="rose"
-                                        className="px-1 py-0 text-[9.5px]"
-                                      >
-                                        软肋
-                                      </Badge>
-                                    ) : null}
-                                  </div>
-                                  <div className="flex shrink-0 items-center gap-2">
-                                    <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                                      {app.rating ?? "-"}★ (
-                                      {formatCompactCount(app.rating_count)})
-                                      {app.revenue_estimate
-                                        ?.total_monthly_revenue_mid > 0
-                                        ? ` · ${formatCompactUsd(app.revenue_estimate.total_monthly_revenue_mid)}/m`
-                                        : ""}
-                                    </span>
-                                    <Button
-                                      variant="secondary"
-                                      size="xs"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        openAppModal();
-                                      }}
-                                    >
-                                      <Activity className="size-3 text-emerald-500" />
-                                      360°拆解
-                                    </Button>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </CardContent>
-                      </Card>
-                    ))}
-                  </div>
-                )}
-              </div>
+              <EmpiresRadarView
+                empires={empires}
+                loading={loadingEmpires}
+                onSelectApp={(app) => setActiveMoverApp(app)}
+              />
             ) : (
-              <>
-                {/* Fine-Grained 6-Column Filter Deck */}
-                <Card>
-                  <CardContent className="p-3.5 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2.5">
-                      <SegmentedTabs
-                        ariaLabel="四大机会信号筛选"
-                        items={SIGNAL_ITEMS}
-                        value={signalType}
-                        onValueChange={(val) => {
+              /* ============================================================
+               * PRIMARY TRACKS RADAR (TABLE + CARDS) — ZERO ABOVE-THE-FOLD BLOAT
+               * ============================================================ */
+              <div className="space-y-3">
+                {/* Unified Sleek Strategy + View + Filter Bar (Mobile Horizontal Swipe Strip + Clean Controls) */}
+                <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+                  <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto no-scrollbar -mx-3 px-3 sm:mx-0 sm:px-0 pb-0.5 sm:pb-0">
+                    {PRESET_CHIPS.map((p) => {
+                      const Icon = p.icon;
+                      const isActive = activePreset === p.id;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => applyPreset(p.id)}
+                          className={cn(
+                            "inline-flex h-8 sm:h-7.5 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-all cursor-pointer active:scale-[0.98]",
+                            isActive
+                              ? "border-primary bg-primary text-primary-foreground shadow-xs"
+                              : "border-border bg-card/80 text-muted-foreground hover:bg-accent hover:text-foreground"
+                          )}
+                        >
+                          {Icon ? <Icon className="size-3 shrink-0" /> : null}
+                          <span>{p.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center justify-between sm:justify-end gap-2">
+                    <span className="hidden xl:inline text-xs text-muted-foreground tabular-nums">
+                      共{" "}
+                      <strong className="font-mono text-foreground">
+                        {items.length}
+                      </strong>{" "}
+                      条
+                    </span>
+
+                    <div className="flex-1 sm:flex-none sm:w-44 min-w-[140px]">
+                      <Select
+                        ariaLabel="排序维度"
+                        items={SORT_ITEMS}
+                        value={sort}
+                        onValueChange={(v) => {
                           setActivePreset("custom");
-                          setSignalType(val);
-                          if (val !== "ALL" && stage === "PENDING")
-                            setStage("SCANNED");
+                          setSort(v);
                         }}
                       />
-                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                        <span>
-                          当前命中{" "}
-                          <strong className="font-mono text-foreground tabular-nums">
-                            {items.length}
-                          </strong>{" "}
-                          条赛道
-                        </span>
-                        {!isDefaultFilters ? (
-                          <Button
-                            variant="ghost"
-                            size="xs"
-                            onClick={() => applyPreset("all")}
-                          >
-                            <RotateCcw className="size-3" />
-                            清空筛选
-                          </Button>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Button
+                        variant={
+                          filtersExpanded || advancedFilterCount > 0
+                            ? "secondary"
+                            : "outline"
+                        }
+                        size="sm"
+                        onClick={() => setFiltersExpanded((v) => !v)}
+                        className={cn(
+                          advancedFilterCount > 0 &&
+                            "border-emerald-500/35 text-emerald-700 dark:text-emerald-300"
+                        )}
+                      >
+                        <SlidersHorizontal className="size-3.5" />
+                        <span>筛选</span>
+                        {advancedFilterCount > 0 ? (
+                          <span className="inline-flex size-4 items-center justify-center rounded-full bg-emerald-500 font-mono text-[10px] font-bold text-white dark:text-slate-950">
+                            {advancedFilterCount}
+                          </span>
                         ) : null}
+                      </Button>
+
+                      <Button
+                        variant={provenanceOpen ? "secondary" : "ghost"}
+                        size="sm"
+                        onClick={() => setProvenanceOpen((v) => !v)}
+                        title="展开或收起三类数据血统透明准则"
+                        className="hidden sm:inline-flex"
+                      >
+                        <ShieldCheck className="size-3.5 text-emerald-500" />
+                        <span className="hidden lg:inline">白盒口径</span>
+                      </Button>
+
+                      {/* Desktop 2-Mode Table / Cards Switcher */}
+                      <div
+                        role="group"
+                        aria-label="切换矩阵表或卡片视图"
+                        className="hidden md:inline-flex items-center rounded-lg border border-border bg-muted/75 p-0.5"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTracksLayout("table");
+                            setViewMode("table");
+                          }}
+                          title="金融级矩阵表视图"
+                          className={cn(
+                            "inline-flex h-6.5 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-all cursor-pointer",
+                            viewMode === "table"
+                              ? "bg-card text-foreground shadow-2xs ring-1 ring-border/60"
+                              : "text-muted-foreground hover:text-foreground"
+                          )}
+                        >
+                          <Table2 className="size-3.5" />
+                          <span>矩阵</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTracksLayout("cards");
+                            setViewMode("cards");
+                          }}
+                          title="全景卡片视图"
+                          className={cn(
+                            "inline-flex h-6.5 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-all cursor-pointer",
+                            viewMode === "cards"
+                              ? "bg-card text-foreground shadow-2xs ring-1 ring-border/60"
+                              : "text-muted-foreground hover:text-foreground"
+                          )}
+                        >
+                          <LayoutGrid className="size-3.5" />
+                          <span>卡片</span>
+                        </button>
                       </div>
                     </div>
+                  </div>
+                </div>
 
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                          <span>最低胜率评分</span>
-                          <strong className="font-mono text-foreground tabular-nums">
-                            {minScore} 分
-                          </strong>
+                {/* On-Demand Data Provenance Disclosure Bar */}
+                {provenanceOpen ? (
+                  <DataProvenanceDisclosureBar compact />
+                ) : null}
+
+                {/* Expandable 6-Axis Fine-Grained Filter Drawer */}
+                {filtersExpanded ? (
+                  <Card className="border-border/90 bg-card/90">
+                    <CardContent className="p-3.5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2.5">
+                        <SegmentedTabs
+                          ariaLabel="四大机会信号筛选"
+                          size="sm"
+                          items={SIGNAL_ITEMS}
+                          value={signalType}
+                          onValueChange={(val) => {
+                            setActivePreset("custom");
+                            setSignalType(val);
+                            if (val !== "ALL" && stage === "PENDING")
+                              setStage("SCANNED");
+                          }}
+                        />
+                        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                          <span>
+                            命中{" "}
+                            <strong className="font-mono text-foreground tabular-nums">
+                              {items.length}
+                            </strong>{" "}
+                            条赛道
+                          </span>
+                          {!isDefaultFilters ? (
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              onClick={() => applyPreset("all")}
+                            >
+                              <RotateCcw className="size-3" />
+                              清空全部
+                            </Button>
+                          ) : null}
                         </div>
-                        <Slider
-                          ariaLabel="最低胜率评分"
-                          min={0}
-                          max={85}
-                          step={5}
-                          value={minScore}
-                          onValueChange={(v) => {
-                            setActivePreset("custom");
-                            setMinScore(v);
-                          }}
-                        />
                       </div>
 
-                      <div className="space-y-1">
-                        <label className="block text-[11px] text-muted-foreground">
-                          最低总月收入 (Top-5)
-                        </label>
-                        <Select
-                          ariaLabel="最低月收入门槛"
-                          items={MIN_MRR_ITEMS}
-                          value={minMrr}
-                          onValueChange={(v) => {
-                            setActivePreset("custom");
-                            setMinMrr(v);
-                          }}
-                        />
-                      </div>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                            <span>最低胜率评分</span>
+                            <strong className="font-mono text-foreground tabular-nums">
+                              {minScore} 分
+                            </strong>
+                          </div>
+                          <Slider
+                            ariaLabel="最低胜率评分"
+                            min={0}
+                            max={85}
+                            step={5}
+                            value={minScore}
+                            onValueChange={(v) => {
+                              setActivePreset("custom");
+                              setMinScore(v);
+                            }}
+                          />
+                        </div>
 
-                      <div className="space-y-1">
-                        <label className="block text-[11px] text-muted-foreground">
-                          90天低评新包拥挤度
-                        </label>
-                        <Select
-                          ariaLabel="90天低评新包拥挤度"
-                          items={CROWDING_ITEMS}
-                          value={crowding}
-                          onValueChange={(v) => {
-                            setActivePreset("custom");
-                            setCrowding(v);
-                          }}
-                        />
-                      </div>
+                        <div className="space-y-1">
+                          <label className="block text-[11px] text-muted-foreground">
+                            最低总月收入 (Top-5)
+                          </label>
+                          <Select
+                            ariaLabel="最低月收入门槛"
+                            items={MIN_MRR_ITEMS}
+                            value={minMrr}
+                            onValueChange={(v) => {
+                              setActivePreset("custom");
+                              setMinMrr(v);
+                            }}
+                          />
+                        </div>
 
-                      <div className="space-y-1">
-                        <label className="block text-[11px] text-muted-foreground">
-                          🧠 可跟进优先级
-                        </label>
-                        <Select
-                          ariaLabel="能不能跟红绿灯筛选"
-                          items={REPLICABILITY_ITEMS}
-                          value={replicabilityFilter}
-                          onValueChange={(v) => {
-                            setActivePreset("custom");
-                            setReplicabilityFilter(v);
-                          }}
-                        />
-                      </div>
+                        <div className="space-y-1">
+                          <label className="block text-[11px] text-muted-foreground">
+                            90天新包拥挤度
+                          </label>
+                          <Select
+                            ariaLabel="90天低评新包拥挤度"
+                            items={CROWDING_ITEMS}
+                            value={crowding}
+                            onValueChange={(v) => {
+                              setActivePreset("custom");
+                              setCrowding(v);
+                            }}
+                          />
+                        </div>
 
-                      <div className="space-y-1">
-                        <label className="block text-[11px] text-muted-foreground">
-                          数据队列阶段
-                        </label>
-                        <Select
-                          ariaLabel="数据队列阶段"
-                          items={STAGE_ITEMS}
-                          value={stage}
-                          onValueChange={(v) => {
-                            setActivePreset("custom");
-                            setStage(v);
-                          }}
-                        />
-                      </div>
+                        <div className="space-y-1">
+                          <label className="block text-[11px] text-muted-foreground">
+                            可跟进优先级
+                          </label>
+                          <Select
+                            ariaLabel="能不能跟红绿灯筛选"
+                            items={REPLICABILITY_ITEMS}
+                            value={replicabilityFilter}
+                            onValueChange={(v) => {
+                              setActivePreset("custom");
+                              setReplicabilityFilter(v);
+                            }}
+                          />
+                        </div>
 
-                      <div className="space-y-1">
-                        <label className="block text-[11px] text-muted-foreground">
-                          排序维度 (或点击表头)
-                        </label>
-                        <Select
-                          ariaLabel="排序维度"
-                          items={SORT_ITEMS}
-                          value={sort}
-                          onValueChange={(v) => {
-                            setActivePreset("custom");
-                            setSort(v);
-                          }}
-                        />
-                      </div>
-                    </div>
+                        <div className="space-y-1">
+                          <label className="block text-[11px] text-muted-foreground">
+                            数据队列阶段
+                          </label>
+                          <Select
+                            ariaLabel="数据队列阶段"
+                            items={STAGE_ITEMS}
+                            value={stage}
+                            onValueChange={(v) => {
+                              setActivePreset("custom");
+                              setStage(v);
+                            }}
+                          />
+                        </div>
 
-                    {activeFilterPills.length > 0 ? (
-                      <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2.5 text-[11px]">
-                        <span className="text-muted-foreground">激活条件：</span>
-                        {activeFilterPills.map((pill) => (
-                          <button
-                            key={pill.key}
-                            type="button"
-                            onClick={pill.clear}
-                            className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/8 px-2 py-0.5 font-medium text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300 cursor-pointer"
-                          >
-                            <span>{pill.label}</span>
-                            <X className="size-2.5" />
-                          </button>
-                        ))}
+                        <div className="space-y-1">
+                          <label className="block text-[11px] text-muted-foreground">
+                            排序维度
+                          </label>
+                          <Select
+                            ariaLabel="排序维度"
+                            items={SORT_ITEMS}
+                            value={sort}
+                            onValueChange={(v) => {
+                              setActivePreset("custom");
+                              setSort(v);
+                            }}
+                          />
+                        </div>
                       </div>
-                    ) : null}
-                  </CardContent>
-                </Card>
+                    </CardContent>
+                  </Card>
+                ) : null}
 
-                {/* Dual-Channel Omnibox Matched Apps Strip (Searches ALL 5,614+ D1 Apps + Live Apple Store!) */}
+                {/* Removable Active Filter Pills */}
+                {activeFilterPills.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="text-muted-foreground">已筛选：</span>
+                    {activeFilterPills.map((pill) => (
+                      <button
+                        key={pill.key}
+                        type="button"
+                        onClick={pill.clear}
+                        className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/[0.08] px-2.5 py-0.5 font-medium text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300 transition-colors cursor-pointer"
+                      >
+                        <span>{pill.label}</span>
+                        <X className="size-2.5" />
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => applyPreset("all")}
+                      className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
+                    >
+                      <RotateCcw className="size-2.5" />
+                      重置
+                    </button>
+                  </div>
+                ) : null}
+
+                {/* Dual-Channel Omnibox Matched Apps Strip */}
                 {debouncedQ.trim() ? (
                   <Card className="border-blue-500/25 bg-blue-500/[0.03]">
                     <CardContent className="p-3 space-y-2.5">
@@ -3343,15 +2799,12 @@ function RadarHomePage() {
                         <div className="flex flex-wrap items-center gap-2 text-xs">
                           <Smartphone className="size-3.5 text-blue-500" />
                           <span className="font-semibold">
-                            📱 命中真机应用（{omniboxApps.items.length} 款
+                            命中真机应用（{omniboxApps.items.length} 款
                             {omniboxApps.live_apple_count > 0
-                              ? ` · 含 ${omniboxApps.live_apple_count} 款 Apple 官方实时结果`
+                              ? ` · 含 ${omniboxApps.live_apple_count} 款 Apple 实时结果`
                               : ""}
                             ）
                           </span>
-                          {omniboxApps.loading ? (
-                            <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
-                          ) : null}
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
                           <Button
@@ -3361,20 +2814,20 @@ function RadarHomePage() {
                             onClick={() => fetchOmniboxApps(debouncedQ, true)}
                           >
                             <Globe2 className="size-3 text-blue-500" />
-                            向 Apple 官方实时搜「{debouncedQ.trim().slice(0, 16)}」
+                            Apple 官方实时搜「{debouncedQ.trim().slice(0, 16)}」
                           </Button>
                           <Button
                             variant="secondary"
                             size="xs"
                             onClick={() => setViewMode("apps")}
                           >
-                            在真机应用库全屏查看 →
+                            全屏查看 →
                           </Button>
                         </div>
                       </div>
 
                       {omniboxApps.items.length > 0 ? (
-                        <div className="flex gap-2.5 overflow-x-auto pb-1">
+                        <div className="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar">
                           {omniboxApps.items.map((app: any) => {
                             const rev = app.revenue_estimate;
                             return (
@@ -3382,7 +2835,7 @@ function RadarHomePage() {
                                 key={app.app_id}
                                 type="button"
                                 onClick={() => setActiveMoverApp(app)}
-                                className="flex min-w-[235px] max-w-[265px] shrink-0 items-center gap-2.5 rounded-lg border border-border bg-card p-2 text-left text-xs transition-colors hover:border-blue-500/45 hover:bg-accent/45 cursor-pointer"
+                                className="flex min-w-[235px] max-w-[265px] shrink-0 items-center gap-2.5 rounded-xl border border-border bg-card p-2 text-left text-xs transition-all hover:border-blue-500/45 hover:bg-accent/45 cursor-pointer"
                               >
                                 {app.icon_url_100 ? (
                                   <img
@@ -3392,8 +2845,8 @@ function RadarHomePage() {
                                     loading="lazy"
                                   />
                                 ) : (
-                                  <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-muted text-xs">
-                                    📱
+                                  <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-muted text-muted-foreground">
+                                    <Smartphone className="size-4" />
                                   </div>
                                 )}
                                 <div className="min-w-0 flex-1">
@@ -3442,25 +2895,31 @@ function RadarHomePage() {
                         </div>
                       ) : !omniboxApps.loading ? (
                         <div className="text-[11.5px] text-muted-foreground">
-                          D1 本地库未找到同名应用——点击右上角「向 Apple 官方实时搜」即可直接穿透拉取美区 App Store 任意应用。
+                          本地库未找到同名应用——点击右侧「Apple 官方实时搜」即可穿透拉取美区 App Store 任意应用。
                         </div>
                       ) : null}
                     </CardContent>
                   </Card>
                 ) : null}
 
+                {/* Main Tracks List — Shimmer Skeletons / Empty State / Table / Cards */}
                 {loadingList ? (
-                  <div className="flex items-center justify-center py-20 text-muted-foreground">
-                    <Loader2 className="size-6 animate-spin" />
-                  </div>
+                  viewMode === "cards" ? (
+                    <CardsSkeleton count={6} />
+                  ) : (
+                    <TableSkeleton rows={10} />
+                  )
                 ) : items.length === 0 ? (
                   <Card>
-                    <CardContent className="py-12 text-center space-y-2">
+                    <CardContent className="py-16 text-center space-y-3">
+                      <div className="mx-auto flex size-10 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+                        <Search className="size-5" />
+                      </div>
                       <div className="text-sm font-semibold">
                         当前筛选条件下暂无匹配赛道
                       </div>
-                      <p className="text-xs text-muted-foreground">
-                        若你在搜索某款具体 App，可查看上方「📱 命中真机应用」卡片或切换至「📱 真机应用库」搜索全网 App Store。
+                      <p className="text-xs text-muted-foreground max-w-md mx-auto">
+                        若你在搜索某款具体 App，可查看上方命中卡片或直接进入「全球真机应用总库」检索全网 App Store。
                       </p>
                       <div className="flex justify-center gap-2 pt-1">
                         <Button
@@ -3472,11 +2931,12 @@ function RadarHomePage() {
                         </Button>
                         {debouncedQ.trim() ? (
                           <Button
+                            variant="emerald"
                             size="sm"
                             onClick={() => setViewMode("apps")}
                           >
                             <Smartphone className="size-3.5" />
-                            去真机应用库搜「{debouncedQ.trim().slice(0, 18)}」
+                            去应用库搜「{debouncedQ.trim().slice(0, 18)}」
                           </Button>
                         ) : null}
                       </div>
@@ -3484,13 +2944,261 @@ function RadarHomePage() {
                   </Card>
                 ) : viewMode === "table" ? (
                   /* ============================================================
-                   * VIEW 1: BLOOMBERG / LINEAR PRO FINANCIAL MATRIX TABLE
+                   * VIEW 1: MOBILE-NATIVE FEED CARDS (< md) + DESKTOP MATRIX TABLE (md+)
                    * ============================================================ */
-                  <Card className="overflow-hidden">
-                    <div className="max-h-[74vh] overflow-auto">
+                  <>
+                    {/* Mobile-First Native Feed Cards (Zero Horizontal Scroll!) */}
+                    <div className="space-y-2.5 md:hidden">
+                      {items.map((item, idx) => {
+                        const isPending =
+                          item.stage !== "DONE" &&
+                          item.stage !== "SKIPPED_LOW_SIGNAL";
+                        const score = Number(item.opportunity_score || 0);
+                        const sigs: string[] = item.signal_types || [];
+                        const clones = Number(item.clone_stampede_count || 0);
+                        const top1 = (item.top_competitors || [])[0];
+                        const mrrEst = item.market_estimate;
+                        const inPk = comparedTrackKeywords.includes(
+                          item.keyword
+                        );
+                        const isShortlisted = shortlistKeywords.includes(
+                          item.keyword
+                        );
+
+                        return (
+                          <Card
+                            key={`mob-${item.keyword}`}
+                            className="overflow-hidden active:scale-[0.995] transition-transform"
+                          >
+                            <div
+                              role="button"
+                              tabIndex={0}
+                              onClick={() =>
+                                openDetail(item.keyword, "competitors")
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter")
+                                  openDetail(item.keyword, "competitors");
+                              }}
+                              className="p-3.5 space-y-2.5 cursor-pointer"
+                            >
+                              {/* Top Row: Rank + Keyword + ScoreRing */}
+                              <div className="flex items-start justify-between gap-2.5">
+                                <div className="min-w-0 flex-1 space-y-1">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-mono text-[10.5px] font-bold text-muted-foreground">
+                                      #{idx + 1}
+                                    </span>
+                                    <span className="text-[14.5px] font-bold tracking-tight text-foreground truncate">
+                                      {item.keyword}
+                                    </span>
+                                    {item.asa_popularity !== null &&
+                                    item.asa_popularity !== undefined ? (
+                                      <Badge
+                                        variant="emerald"
+                                        className="px-1.5 py-0 font-mono text-[9.5px]"
+                                      >
+                                        SP {item.asa_popularity}
+                                      </Badge>
+                                    ) : null}
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums">
+                                    <span>{item.category}</span>
+                                    <span>·</span>
+                                    <span>
+                                      中位{" "}
+                                      {formatCompactCount(
+                                        item.median_rating_count || 0
+                                      )}{" "}
+                                      评
+                                    </span>
+                                    <span>·</span>
+                                    <span
+                                      className={cn(
+                                        "font-medium",
+                                        clones < 3
+                                          ? "text-emerald-600 dark:text-emerald-400"
+                                          : clones <= 4
+                                            ? "text-amber-600 dark:text-amber-400"
+                                            : "text-rose-600 dark:text-rose-400"
+                                      )}
+                                    >
+                                      新包 {clones}
+                                    </span>
+                                  </div>
+                                </div>
+                                <ScoreRing
+                                  score={score}
+                                  isPending={isPending}
+                                  size={40}
+                                  strokeWidth={3.5}
+                                />
+                              </div>
+
+                              {/* Tags + Revenue */}
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {!isPending && item.replicability ? (
+                                  <ReplicabilityBadge
+                                    replicability={item.replicability}
+                                    compact
+                                  />
+                                ) : null}
+                                {mrrEst &&
+                                mrrEst.total_monthly_revenue_mid > 0 ? (
+                                  <Badge
+                                    variant="emerald"
+                                    className="font-mono text-[10.5px] tabular-nums"
+                                  >
+                                    {formatCompactUsd(
+                                      mrrEst.total_monthly_revenue_low
+                                    )}
+                                    –
+                                    {formatCompactUsd(
+                                      mrrEst.total_monthly_revenue_high
+                                    )}
+                                    /月
+                                  </Badge>
+                                ) : null}
+                                {!isPending &&
+                                item.replicability?.dominant_engine ? (
+                                  <Badge
+                                    variant="outline"
+                                    className="font-mono text-[10px]"
+                                  >
+                                    {
+                                      item.replicability.dominant_engine
+                                        .shortLabel
+                                    }{" "}
+                                    {item.replicability.dominant_engine.pct}%
+                                  </Badge>
+                                ) : null}
+                                {sigs.slice(0, 1).map((k) => {
+                                  const meta = SIGNAL_META[k] || {
+                                    text: k,
+                                    variant: "secondary" as const,
+                                  };
+                                  return (
+                                    <Badge
+                                      key={k}
+                                      variant={meta.variant}
+                                      className="text-[10px]"
+                                    >
+                                      {meta.text}
+                                    </Badge>
+                                  );
+                                })}
+                              </div>
+
+                              {/* Top Competitor Mini Strip */}
+                              {top1 ? (
+                                <div
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setActiveMoverApp(top1);
+                                  }}
+                                  className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/30 px-2.5 py-1.5 text-[11px]"
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    {top1.icon_url_100 ? (
+                                      <img
+                                        src={top1.icon_url_100}
+                                        loading="lazy"
+                                        alt=""
+                                        className="size-5 shrink-0 rounded border border-border/60 object-cover"
+                                      />
+                                    ) : null}
+                                    <span className="truncate font-medium">
+                                      榜首：{top1.name}
+                                    </span>
+                                  </div>
+                                  <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
+                                    {top1.rating ?? "-"}★ (
+                                    {formatCompactCount(top1.rating_count || 0)}
+                                    )
+                                  </span>
+                                </div>
+                              ) : null}
+                            </div>
+
+                            {/* Thumb-Friendly Footer Actions */}
+                            <div className="flex items-center gap-1.5 border-t border-border/60 bg-muted/20 px-3 py-2">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="flex-1 h-8"
+                                onClick={() =>
+                                  openDetail(item.keyword, "competitors")
+                                }
+                              >
+                                全维解剖
+                              </Button>
+                              <Button
+                                variant={inPk ? "secondary" : "outline"}
+                                size="sm"
+                                className="h-8 px-2.5"
+                                onClick={() => toggleCompareTrack(item)}
+                              >
+                                <Scale className="size-3.5 text-emerald-500" />
+                                {inPk ? "已PK" : "PK"}
+                              </Button>
+                              <Button
+                                variant={isShortlisted ? "default" : "outline"}
+                                size="sm"
+                                className="h-8 px-2.5"
+                                onClick={() => toggleShortlist(item.keyword)}
+                                aria-label="加入立项池"
+                              >
+                                <Star
+                                  className={cn(
+                                    "size-3.5",
+                                    isShortlisted
+                                      ? "fill-current"
+                                      : "text-amber-500"
+                                  )}
+                                />
+                              </Button>
+                              <Button
+                                variant="emerald"
+                                size="sm"
+                                className="h-8 px-2.5"
+                                onClick={() =>
+                                  copyToClipboard(
+                                    item.cursor_brief_preview || ""
+                                  ).then(() =>
+                                    toast.success(
+                                      `已复制「${item.keyword}」立项规格书`
+                                    )
+                                  )
+                                }
+                              >
+                                <Copy className="size-3.5" />
+                                立项包
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label="独立深度报告"
+                                onClick={() =>
+                                  navigate({
+                                    to: "/opportunity/$keyword",
+                                    params: { keyword: item.keyword },
+                                  })
+                                }
+                              >
+                                <ArrowUpRight className="size-4" />
+                              </Button>
+                            </div>
+                          </Card>
+                        );
+                      })}
+                    </div>
+
+                    {/* Desktop Financial Matrix Table */}
+                    <Card className="hidden md:block overflow-hidden">
+                    <div className="overflow-x-auto">
                       <table className="w-full border-collapse text-left text-xs">
-                        <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur">
-                          <tr className="border-b border-border text-[11px] font-medium text-muted-foreground">
+                        <thead>
+                          <tr className="border-b border-border bg-muted/45 text-[11px] font-medium text-muted-foreground">
                             <th className="py-2.5 pl-4 pr-2 w-10">#</th>
                             <th
                               className="py-2.5 px-2.5 cursor-pointer hover:text-foreground select-none"
@@ -3499,8 +3207,11 @@ function RadarHomePage() {
                                 toggleColumnSort("asa_desc", "asa_asc")
                               }
                             >
-                              🍏 实测词根 & 官方热度
-                              {renderSortIcon("asa_desc", "asa_asc")}
+                              <span className="inline-flex items-center gap-1.5">
+                                <ProvenanceDot tier="official" />
+                                <span>赛道词根 & 热度</span>
+                                {renderSortIcon("asa_desc", "asa_asc")}
+                              </span>
                             </th>
                             <th
                               className="py-2.5 px-2.5 w-28 cursor-pointer hover:text-foreground select-none"
@@ -3509,8 +3220,11 @@ function RadarHomePage() {
                                 toggleColumnSort("score_desc", "score_asc")
                               }
                             >
-                              🧠 AI 胜率分
-                              {renderSortIcon("score_desc", "score_asc")}
+                              <span className="inline-flex items-center gap-1.5">
+                                <ProvenanceDot tier="ai" />
+                                <span>胜率分</span>
+                                {renderSortIcon("score_desc", "score_asc")}
+                              </span>
                             </th>
                             <th
                               className="py-2.5 px-2.5 cursor-pointer hover:text-foreground select-none"
@@ -3522,11 +3236,14 @@ function RadarHomePage() {
                                 )
                               }
                             >
-                              🧠 能不能跟 & 起量引擎
-                              {renderSortIcon(
-                                "replicability_desc",
-                                "replicability_asc"
-                              )}
+                              <span className="inline-flex items-center gap-1.5">
+                                <ProvenanceDot tier="ai" />
+                                <span>可跟进 & 起量引擎</span>
+                                {renderSortIcon(
+                                  "replicability_desc",
+                                  "replicability_asc"
+                                )}
+                              </span>
                             </th>
                             <th
                               className="py-2.5 px-2.5 text-right cursor-pointer hover:text-foreground select-none"
@@ -3542,17 +3259,20 @@ function RadarHomePage() {
                                 );
                               }}
                             >
-                              📐 估算总月收入
-                              {sort === "subscription_mrr_desc" ? (
-                                <span className="ml-0.5 text-[10px] text-emerald-500">
-                                  (纯订↓)
-                                </span>
-                              ) : (
-                                renderSortIcon(
-                                  "total_revenue_desc",
-                                  "total_revenue_asc"
-                                )
-                              )}
+                              <span className="inline-flex items-center gap-1.5 justify-end">
+                                <ProvenanceDot tier="estimated" />
+                                <span>估算月收入</span>
+                                {sort === "subscription_mrr_desc" ? (
+                                  <span className="text-[10px] text-emerald-500">
+                                    (纯订↓)
+                                  </span>
+                                ) : (
+                                  renderSortIcon(
+                                    "total_revenue_desc",
+                                    "total_revenue_asc"
+                                  )
+                                )}
+                              </span>
                             </th>
                             <th
                               className="py-2.5 px-2.5 text-right cursor-pointer hover:text-foreground select-none"
@@ -3564,12 +3284,14 @@ function RadarHomePage() {
                                 )
                               }
                             >
-                              🍏 中位评论
-                              {sort === "median_ratings_asc" ? (
-                                <ArrowUp className="inline size-3 text-emerald-500 ml-0.5" />
-                              ) : sort === "median_ratings_desc" ? (
-                                <ArrowDown className="inline size-3 text-emerald-500 ml-0.5" />
-                              ) : null}
+                              <span className="inline-flex items-center gap-1 justify-end">
+                                <span>中位评论</span>
+                                {sort === "median_ratings_asc" ? (
+                                  <ArrowUp className="inline size-3 text-emerald-500" />
+                                ) : sort === "median_ratings_desc" ? (
+                                  <ArrowDown className="inline size-3 text-emerald-500" />
+                                ) : null}
+                              </span>
                             </th>
                             <th
                               className="py-2.5 px-2.5 text-center cursor-pointer hover:text-foreground select-none"
@@ -3578,23 +3300,21 @@ function RadarHomePage() {
                                 toggleColumnSort("clones_asc", "clones_desc")
                               }
                             >
-                              🍏 90天新包
-                              {sort === "clones_asc" ? (
-                                <ArrowUp className="inline size-3 text-emerald-500 ml-0.5" />
-                              ) : sort === "clones_desc" ? (
-                                <ArrowDown className="inline size-3 text-emerald-500 ml-0.5" />
-                              ) : null}
+                              <span className="inline-flex items-center gap-1 justify-center">
+                                <span>90天新包</span>
+                                {sort === "clones_asc" ? (
+                                  <ArrowUp className="inline size-3 text-emerald-500" />
+                                ) : sort === "clones_desc" ? (
+                                  <ArrowDown className="inline size-3 text-emerald-500" />
+                                ) : null}
+                              </span>
                             </th>
-                            <th className="py-2.5 px-2.5">🍏 缺失语系</th>
-                            <th className="py-2.5 px-2.5">
-                              🍏 榜首基准 / 命中竞品
-                            </th>
-                            <th className="py-2.5 pl-2 pr-4 text-right">
-                              投研动作
-                            </th>
+                            <th className="py-2.5 px-2.5">缺失语系</th>
+                            <th className="py-2.5 px-2.5">榜首竞品</th>
+                            <th className="py-2.5 pl-2 pr-4 text-right">操作</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-border/60">
+                        <tbody className="divide-y divide-border/55">
                           {items.map((item, idx) => {
                             const isPending =
                               item.stage !== "DONE" &&
@@ -3610,32 +3330,48 @@ function RadarHomePage() {
                             const inPk = comparedTrackKeywords.includes(
                               item.keyword
                             );
+                            const isShortlisted = shortlistKeywords.includes(
+                              item.keyword
+                            );
+                            const isFocused = focusedRowIdx === idx;
 
                             return (
                               <tr
                                 key={item.keyword}
+                                ref={(el) => {
+                                  rowRefs.current[item.keyword] = el;
+                                }}
+                                onMouseEnter={() => setFocusedRowIdx(idx)}
                                 onClick={() =>
                                   openDetail(item.keyword, "competitors")
                                 }
-                                className="group cursor-pointer transition-colors hover:bg-accent/45"
+                                className={cn(
+                                  "group cursor-pointer transition-colors",
+                                  isFocused
+                                    ? "bg-accent/65"
+                                    : "hover:bg-accent/40"
+                                )}
                               >
-                                <td className="py-2.5 pl-4 pr-2 font-mono text-[11px] text-muted-foreground tabular-nums">
+                                <td className="relative py-2.5 pl-4 pr-2 font-mono text-[11px] text-muted-foreground tabular-nums">
+                                  {isFocused ? (
+                                    <span className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r-full bg-emerald-500" />
+                                  ) : null}
                                   {idx + 1}
                                 </td>
 
-                                <td className="py-2.5 px-2.5 max-w-[250px]">
+                                <td className="py-2.5 px-2.5 max-w-[245px]">
                                   <div className="flex items-center gap-1.5">
+                                    <span className="truncate font-semibold text-foreground group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
+                                      {item.keyword}
+                                    </span>
                                     {item.depth >= 1 ? (
                                       <Badge
                                         variant="blue"
-                                        className="px-1 py-0 text-[9.5px]"
+                                        className="px-1 py-0 text-[9.5px] shrink-0"
                                       >
                                         长尾
                                       </Badge>
                                     ) : null}
-                                    <span className="truncate font-semibold text-foreground group-hover:text-blue-600 dark:group-hover:text-blue-400">
-                                      {item.keyword}
-                                    </span>
                                     {item.asa_popularity !== null &&
                                     item.asa_popularity !== undefined ? (
                                       <MetricAuditTooltip
@@ -3645,15 +3381,15 @@ function RadarHomePage() {
                                           variant="emerald"
                                           className="px-1.5 py-0 font-mono text-[9.5px] shrink-0"
                                         >
-                                          🍏SP {item.asa_popularity}
+                                          SP {item.asa_popularity}
                                         </Badge>
                                       </MetricAuditTooltip>
                                     ) : null}
                                   </div>
-                                  <div className="truncate text-[10.5px] text-muted-foreground">
+                                  <div className="truncate text-[10.5px] text-muted-foreground mt-0.5">
                                     {item.category}
                                     {item.pain_target_count > 0
-                                      ? ` · ${item.pain_target_count}款痛点靶子`
+                                      ? ` · ${item.pain_target_count} 款痛点靶子`
                                       : ""}
                                   </div>
                                 </td>
@@ -3665,13 +3401,13 @@ function RadarHomePage() {
                                     <div className="flex items-center gap-2">
                                       <span
                                         className={cn(
-                                          "inline-flex w-10 justify-center rounded border px-1 py-0.5 font-mono text-[11px] font-bold tabular-nums",
+                                          "inline-flex w-10 justify-center rounded-md border px-1 py-0.5 font-mono text-[11px] font-bold tabular-nums",
                                           scoreColorClass(score, isPending)
                                         )}
                                       >
                                         {isPending ? "--" : score.toFixed(1)}
                                       </span>
-                                      <div className="w-12 hidden sm:block">
+                                      <div className="w-11 hidden sm:block">
                                         <Progress
                                           value={score}
                                           max={100}
@@ -3680,7 +3416,7 @@ function RadarHomePage() {
                                               ? "bg-emerald-500"
                                               : score >= 55
                                                 ? "bg-blue-500"
-                                                : "bg-muted-foreground"
+                                                : "bg-muted-foreground/70"
                                           }
                                         />
                                       </div>
@@ -3703,13 +3439,12 @@ function RadarHomePage() {
                                       >
                                         <Badge
                                           variant="outline"
-                                          className="px-1.5 py-0 text-[10px]"
+                                          className="px-1.5 py-0 text-[10px] font-mono"
                                         >
                                           {
                                             item.replicability.dominant_engine
                                               .shortLabel
                                           }{" "}
-                                          ~
                                           {
                                             item.replicability.dominant_engine
                                               .pct
@@ -3718,7 +3453,7 @@ function RadarHomePage() {
                                         </Badge>
                                       </MetricAuditTooltip>
                                     ) : null}
-                                    {sigs.slice(0, 2).map((k) => {
+                                    {sigs.slice(0, 1).map((k) => {
                                       const meta = SIGNAL_META[k] || {
                                         text: k,
                                         variant: "secondary" as const,
@@ -3747,7 +3482,7 @@ function RadarHomePage() {
                                     {mrrEst &&
                                     mrrEst.total_monthly_revenue_mid > 0 ? (
                                       <div className="text-right">
-                                        <div className="font-semibold text-emerald-700 dark:text-emerald-400">
+                                        <div className="font-semibold text-emerald-600 dark:text-emerald-400">
                                           {formatCompactUsd(
                                             mrrEst.total_monthly_revenue_low
                                           )}
@@ -3763,13 +3498,13 @@ function RadarHomePage() {
                                           {formatCompactCount(
                                             mrrEst.monthly_downloads_mid
                                           )}{" "}
-                                          下载/月
+                                          下载
                                         </div>
                                       </div>
                                     ) : (
                                       <span className="text-[11px] text-muted-foreground">
                                         {mrrEst?.monthly_downloads_mid > 0
-                                          ? `${formatCompactCount(mrrEst.monthly_downloads_mid)} 下载/月`
+                                          ? `${formatCompactCount(mrrEst.monthly_downloads_mid)} 下载`
                                           : "-"}
                                       </span>
                                     )}
@@ -3825,7 +3560,7 @@ function RadarHomePage() {
                                   >
                                     <span
                                       className={cn(
-                                        "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium",
+                                        "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10.5px] font-medium",
                                         clones < 3
                                           ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
                                           : clones <= 4
@@ -3833,25 +3568,49 @@ function RadarHomePage() {
                                             : "bg-rose-500/10 text-rose-700 dark:text-rose-300"
                                       )}
                                     >
+                                      <span
+                                        className={cn(
+                                          "size-1.5 rounded-full",
+                                          clones < 3
+                                            ? "bg-emerald-500"
+                                            : clones <= 4
+                                              ? "bg-amber-500"
+                                              : "bg-rose-500"
+                                        )}
+                                      />
                                       {clones < 3
-                                        ? `安全 (${clones})`
+                                        ? `安全 ${clones}`
                                         : clones <= 4
-                                          ? `温和 (${clones})`
-                                          : `拥挤 (${clones})`}
+                                          ? `温和 ${clones}`
+                                          : `拥挤 ${clones}`}
                                     </span>
                                   </MetricAuditTooltip>
                                 </td>
 
-                                <td className="py-2.5 px-2.5 font-mono text-[11px] text-muted-foreground">
-                                  {(item.missing_locales_hint || []).length > 0
-                                    ? item.missing_locales_hint
-                                        .slice(0, 4)
-                                        .join(" · ")
-                                    : "齐全"}
+                                <td className="py-2.5 px-2.5">
+                                  {(item.missing_locales_hint || []).length >
+                                  0 ? (
+                                    <div className="flex flex-wrap gap-1">
+                                      {item.missing_locales_hint
+                                        .slice(0, 3)
+                                        .map((loc: string) => (
+                                          <span
+                                            key={loc}
+                                            className="rounded border border-border/80 bg-muted/60 px-1 py-0 font-mono text-[9.5px] text-muted-foreground"
+                                          >
+                                            {loc}
+                                          </span>
+                                        ))}
+                                    </div>
+                                  ) : (
+                                    <span className="text-[11px] text-muted-foreground/70">
+                                      齐全
+                                    </span>
+                                  )}
                                 </td>
 
                                 <td
-                                  className="py-2.5 px-2.5 max-w-[195px]"
+                                  className="py-2.5 px-2.5 max-w-[185px]"
                                   onClick={(e) => e.stopPropagation()}
                                 >
                                   <div className="space-y-1">
@@ -3862,10 +3621,10 @@ function RadarHomePage() {
                                           setActiveMoverApp(matchedComp)
                                         }
                                         title={`点击查看命中竞品 #${matchedComp.rank} ${matchedComp.name} 的 360° 拆解`}
-                                        className="flex w-full items-center gap-1.5 rounded border border-blue-500/35 bg-blue-500/10 px-1.5 py-0.5 text-left text-[10.5px] font-medium text-blue-700 hover:bg-blue-500/20 dark:text-blue-300 cursor-pointer"
+                                        className="flex w-full items-center gap-1.5 rounded-md border border-blue-500/30 bg-blue-500/10 px-1.5 py-0.5 text-left text-[10.5px] font-medium text-blue-700 hover:bg-blue-500/20 dark:text-blue-300 cursor-pointer"
                                       >
                                         <span className="shrink-0 font-mono font-bold">
-                                          🎯#{matchedComp.rank}
+                                          #{matchedComp.rank}
                                         </span>
                                         <span className="truncate">
                                           {matchedComp.name}
@@ -3878,15 +3637,15 @@ function RadarHomePage() {
                                       <button
                                         type="button"
                                         onClick={() => setActiveMoverApp(top1)}
-                                        title={`点击直接查看榜首 ${top1.name} 的 360° 应用拆解`}
-                                        className="flex w-full items-center gap-1.5 min-w-0 rounded px-1 py-0.5 text-left hover:bg-muted/80 cursor-pointer"
+                                        title={`点击查看榜首 ${top1.name} 的 360° 应用拆解`}
+                                        className="flex w-full items-center gap-1.5 min-w-0 rounded-md px-1 py-0.5 text-left hover:bg-muted/80 cursor-pointer"
                                       >
                                         {top1.icon_url_100 ? (
                                           <img
                                             src={top1.icon_url_100}
                                             loading="lazy"
                                             alt=""
-                                            className="size-4.5 shrink-0 rounded border border-border/60 object-cover"
+                                            className="size-5 shrink-0 rounded border border-border/60 object-cover"
                                           />
                                         ) : null}
                                         <span className="truncate text-[11px]">
@@ -3912,27 +3671,24 @@ function RadarHomePage() {
                                     <Button
                                       variant={inPk ? "secondary" : "ghost"}
                                       size="xs"
-                                      title="加入赛道同屏 PK 对比篮 (最多 4 条)"
+                                      title="加入赛道同屏 PK 对比篮 (快捷键 P)"
                                       onClick={() => toggleCompareTrack(item)}
+                                      className={cn(
+                                        inPk &&
+                                          "border-emerald-500/35 text-emerald-700 dark:text-emerald-300"
+                                      )}
                                     >
-                                      <Scale
-                                        className={cn(
-                                          "size-3",
-                                          inPk
-                                            ? "text-emerald-600 dark:text-emerald-400"
-                                            : "text-muted-foreground"
-                                        )}
-                                      />
-                                      {inPk ? "已PK" : "PK"}
+                                      <Scale className="size-3" />
+                                      <span className="hidden xl:inline">
+                                        {inPk ? "已PK" : "PK"}
+                                      </span>
                                     </Button>
                                     <Button
                                       variant={
-                                        shortlistKeywords.includes(item.keyword)
-                                          ? "default"
-                                          : "ghost"
+                                        isShortlisted ? "default" : "ghost"
                                       }
                                       size="xs"
-                                      title="加入/移出投委会立项组合沙盘"
+                                      title="加入/移出投委会立项组合沙盘 (快捷键 S)"
                                       onClick={() =>
                                         toggleShortlist(item.keyword)
                                       }
@@ -3940,20 +3696,16 @@ function RadarHomePage() {
                                       <Star
                                         className={cn(
                                           "size-3",
-                                          shortlistKeywords.includes(
-                                            item.keyword
-                                          )
+                                          isShortlisted
                                             ? "fill-current"
                                             : "text-amber-500"
                                         )}
                                       />
-                                      {shortlistKeywords.includes(item.keyword)
-                                        ? "已入池"
-                                        : "入池"}
                                     </Button>
                                     <Button
                                       variant="outline"
                                       size="xs"
+                                      title="一键复制 Cursor 全栈立项规格书"
                                       onClick={() =>
                                         copyToClipboard(
                                           item.cursor_brief_preview || ""
@@ -3964,7 +3716,10 @@ function RadarHomePage() {
                                         )
                                       }
                                     >
-                                      立项包
+                                      <Copy className="size-3" />
+                                      <span className="hidden 2xl:inline">
+                                        立项包
+                                      </span>
                                     </Button>
                                     <Button
                                       variant="ghost"
@@ -3988,6 +3743,7 @@ function RadarHomePage() {
                       </table>
                     </div>
                   </Card>
+                  </>
                 ) : (
                   /* ============================================================
                    * VIEW 2: VISUAL OPPORTUNITY CARDS GRID
@@ -4003,11 +3759,14 @@ function RadarHomePage() {
                       const pq = item.featured_pain_quote;
                       const clones = Number(item.clone_stampede_count || 0);
                       const inPk = comparedTrackKeywords.includes(item.keyword);
+                      const isShortlisted = shortlistKeywords.includes(
+                        item.keyword
+                      );
 
                       return (
                         <Card
                           key={item.keyword}
-                          className="flex flex-col justify-between transition-colors hover:border-foreground/25"
+                          className="group flex flex-col justify-between transition-all hover:border-foreground/20 hover:shadow-md"
                         >
                           <div
                             role="button"
@@ -4027,6 +3786,9 @@ function RadarHomePage() {
                               <div className="flex items-start justify-between gap-3">
                                 <div className="min-w-0 space-y-1">
                                   <div className="flex flex-wrap items-center gap-1.5">
+                                    <h2 className="truncate text-[15px] font-semibold tracking-tight group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
+                                      {item.keyword}
+                                    </h2>
                                     {item.depth >= 1 ? (
                                       <Badge
                                         variant="blue"
@@ -4035,17 +3797,14 @@ function RadarHomePage() {
                                         长尾
                                       </Badge>
                                     ) : null}
-                                    <h2 className="truncate text-[15px] font-semibold tracking-tight">
-                                      {item.keyword}
-                                    </h2>
                                     {item.asa_popularity !== null &&
                                     item.asa_popularity !== undefined ? (
                                       <Badge
                                         variant="emerald"
-                                        title="🍏 100% 采自 Apple Ads 官方接口精确搜索热度"
+                                        title="采自 Apple Ads 官方接口精确搜索热度"
                                         className="px-1.5 py-0 font-mono text-[10px]"
                                       >
-                                        🍏 官方SP {item.asa_popularity}
+                                        SP {item.asa_popularity}
                                       </Badge>
                                     ) : null}
                                   </div>
@@ -4053,10 +3812,13 @@ function RadarHomePage() {
                                     <span>{item.category}</span>
                                     <span>·</span>
                                     <span>
-                                      中位评论 {item.median_rating_count || 0}
+                                      中位评论{" "}
+                                      {formatCompactCount(
+                                        item.median_rating_count || 0
+                                      )}
                                     </span>
                                     <span>·</span>
-                                    <span>90天克隆 {clones}</span>
+                                    <span>90天新包 {clones}</span>
                                     {(item.missing_locales_hint || []).length >
                                     0 ? (
                                       <>
@@ -4075,19 +3837,12 @@ function RadarHomePage() {
                                 <MetricAuditTooltip
                                   audit={buildWinScoreAudit(item)}
                                 >
-                                  <div
-                                    className={cn(
-                                      "flex shrink-0 flex-col items-center justify-center rounded-lg border px-2.5 py-1 min-w-[54px]",
-                                      scoreColorClass(score, isPending)
-                                    )}
-                                  >
-                                    <span className="font-mono text-base font-bold leading-none tabular-nums">
-                                      {isPending ? "--" : score.toFixed(1)}
-                                    </span>
-                                    <span className="mt-0.5 text-[10px] opacity-80">
-                                      {isPending ? "待扫" : "胜率分"}
-                                    </span>
-                                  </div>
+                                  <ScoreRing
+                                    score={score}
+                                    isPending={isPending}
+                                    size={44}
+                                    label={isPending ? "待扫" : "胜率"}
+                                  />
                                 </MetricAuditTooltip>
                               </div>
 
@@ -4109,13 +3864,14 @@ function RadarHomePage() {
                                     <MetricAuditTooltip
                                       audit={buildReplicabilityAudit(item)}
                                     >
-                                      <Badge variant="outline">
-                                        🧠{" "}
+                                      <Badge
+                                        variant="outline"
+                                        className="font-mono text-[10px]"
+                                      >
                                         {
                                           item.replicability.dominant_engine
-                                            .label
+                                            .shortLabel
                                         }{" "}
-                                        ~
                                         {item.replicability.dominant_engine.pct}
                                         %
                                       </Badge>
@@ -4147,7 +3903,6 @@ function RadarHomePage() {
                                         variant="amber"
                                         className="font-mono tabular-nums"
                                       >
-                                        📐 估算总月入:{" "}
                                         {formatCompactUsd(
                                           item.market_estimate
                                             .total_monthly_revenue_low
@@ -4158,28 +3913,6 @@ function RadarHomePage() {
                                             .total_monthly_revenue_high
                                         )}
                                         /月
-                                      </Badge>
-                                    </MetricAuditTooltip>
-                                  ) : item.market_estimate &&
-                                    item.market_estimate.monthly_downloads_mid >
-                                      0 ? (
-                                    <MetricAuditTooltip
-                                      audit={buildMrrAudit(item)}
-                                    >
-                                      <Badge
-                                        variant="secondary"
-                                        className="font-mono tabular-nums"
-                                      >
-                                        📐 估算下载:{" "}
-                                        {formatCompactCount(
-                                          item.market_estimate
-                                            .monthly_downloads_low
-                                        )}
-                                        –
-                                        {formatCompactCount(
-                                          item.market_estimate
-                                            .monthly_downloads_high
-                                        )}
                                       </Badge>
                                     </MetricAuditTooltip>
                                   ) : null}
@@ -4201,6 +3934,7 @@ function RadarHomePage() {
                                       ariaLabel="真实需求评分"
                                       value={Number(bd.demand_25 || 0)}
                                       max={25}
+                                      indicatorClassName="bg-emerald-500"
                                     />
                                   </div>
                                   <div className="space-y-1">
@@ -4214,6 +3948,7 @@ function RadarHomePage() {
                                       ariaLabel="老品痛点评分"
                                       value={Number(bd.pain_gap_30 || 0)}
                                       max={30}
+                                      indicatorClassName="bg-rose-500"
                                     />
                                   </div>
                                   <div className="space-y-1">
@@ -4229,6 +3964,7 @@ function RadarHomePage() {
                                         bd.competition_arbitrage_25 || 0
                                       )}
                                       max={25}
+                                      indicatorClassName="bg-blue-500"
                                     />
                                   </div>
                                   <div className="space-y-1">
@@ -4244,13 +3980,14 @@ function RadarHomePage() {
                                         bd.execution_safety_20 || 0
                                       )}
                                       max={20}
+                                      indicatorClassName="bg-violet-500"
                                     />
                                   </div>
                                 </div>
                               ) : null}
 
                               {(item.top_competitors || []).length > 0 ? (
-                                <div className="divide-y divide-border/60 rounded-lg border border-border/70 bg-muted/30">
+                                <div className="divide-y divide-border/55 rounded-xl border border-border/75 bg-muted/25 overflow-hidden">
                                   {item.top_competitors
                                     .slice(0, 3)
                                     .map((c: any) => {
@@ -4265,7 +4002,7 @@ function RadarHomePage() {
                                             e.stopPropagation();
                                             setActiveMoverApp(c);
                                           }}
-                                          title="点击直接查看该竞品 360° 详情弹窗"
+                                          title="点击查看 360° 详情弹窗"
                                           className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs hover:bg-accent/60 cursor-pointer"
                                         >
                                           <div className="flex items-center gap-2 min-w-0">
@@ -4278,15 +4015,15 @@ function RadarHomePage() {
                                               />
                                             ) : null}
                                             <span className="truncate font-medium">
-                                              #{c.rank}{" "}
-                                              {c.is_rising_star ? "🚀 " : ""}
-                                              {c.name}
+                                              #{c.rank} {c.name}
                                             </span>
                                           </div>
                                           <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
                                             {c.rating ?? "-"}★ (
-                                            {c.rating_count || 0})
-                                            {prices ? ` · ${prices}` : ""}
+                                            {formatCompactCount(
+                                              c.rating_count || 0
+                                            )}
+                                            ){prices ? ` · ${prices}` : ""}
                                           </span>
                                         </div>
                                       );
@@ -4295,7 +4032,7 @@ function RadarHomePage() {
                               ) : null}
 
                               {pq ? (
-                                <div className="rounded-lg border border-rose-500/20 bg-rose-500/5 px-2.5 py-2 text-[11.5px] leading-relaxed text-muted-foreground">
+                                <div className="rounded-lg border-l-2 border-rose-500/70 bg-rose-500/[0.05] px-2.5 py-2 text-[11.5px] leading-relaxed text-muted-foreground">
                                   <strong className="text-rose-600 dark:text-rose-400">
                                     {pq.app_name} ({pq.rating}★)：
                                   </strong>
@@ -4326,27 +4063,22 @@ function RadarHomePage() {
                               {inPk ? "已PK" : "PK"}
                             </Button>
                             <Button
-                              variant={
-                                shortlistKeywords.includes(item.keyword)
-                                  ? "default"
-                                  : "outline"
-                              }
+                              variant={isShortlisted ? "default" : "outline"}
                               size="sm"
                               onClick={() => toggleShortlist(item.keyword)}
                             >
                               <Star
                                 className={cn(
                                   "size-3.5",
-                                  shortlistKeywords.includes(item.keyword)
+                                  isShortlisted
                                     ? "fill-current"
                                     : "text-amber-500"
                                 )}
                               />
-                              {shortlistKeywords.includes(item.keyword)
-                                ? "已入池"
-                                : "入池"}
+                              {isShortlisted ? "已入池" : "入池"}
                             </Button>
                             <Button
+                              variant="emerald"
                               size="sm"
                               className="flex-1"
                               onClick={async () => {
@@ -4359,7 +4091,7 @@ function RadarHomePage() {
                               }}
                             >
                               <Copy className="size-3.5" />
-                              复制立项包
+                              立项包
                             </Button>
                             <ActionMenu
                               ariaLabel={`${item.keyword} 更多操作`}
@@ -4397,8 +4129,10 @@ function RadarHomePage() {
                                 },
                                 "separator",
                                 {
-                                  label: "⚡ 边缘深抓 L5 商店页+评论",
-                                  icon: <Sparkles className="size-3.5" />,
+                                  label: "边缘深抓 L5 商店页 + 评论",
+                                  icon: (
+                                    <Sparkles className="size-3.5 text-emerald-500" />
+                                  ),
                                   onSelect: () =>
                                     triggerScan({
                                       mode: "enrich_keyword",
@@ -4413,20 +4147,100 @@ function RadarHomePage() {
                     })}
                   </section>
                 )}
-              </>
+              </div>
             )}
           </div>
         </main>
       </div>
 
-      {/* Right Slide-Over Venture Dossier Sheet */}
+      {/* Subtle Dismissible Keyboard Superpower Hint Bar (Desktop) */}
+      {showKeyHint && isTracksView && items.length > 0 && !pkModalOpen && comparedTrackObjects.length === 0 && comparedApps.length === 0 ? (
+        <div className="fixed bottom-3.5 left-1/2 z-30 hidden -translate-x-1/2 lg:flex items-center gap-3 rounded-full border border-border/80 bg-popover/90 px-3.5 py-1.5 text-[11px] text-muted-foreground shadow-lg backdrop-blur-md">
+          <span className="inline-flex items-center gap-1">
+            <kbd className="rounded border border-border bg-muted px-1 py-0 font-mono text-[10px] text-foreground">
+              J/K
+            </kbd>
+            选行
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <kbd className="rounded border border-border bg-muted px-1 py-0 font-mono text-[10px] text-foreground">
+              Enter
+            </kbd>
+            解剖
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <kbd className="rounded border border-border bg-muted px-1 py-0 font-mono text-[10px] text-foreground">
+              P
+            </kbd>
+            PK对比
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <kbd className="rounded border border-border bg-muted px-1 py-0 font-mono text-[10px] text-foreground">
+              S
+            </kbd>
+            入池
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <kbd className="rounded border border-border bg-muted px-1 py-0 font-mono text-[10px] text-foreground">
+              ⌘K
+            </kbd>
+            快搜
+          </span>
+          <button
+            type="button"
+            aria-label="隐藏快捷键提示"
+            onClick={() => setShowKeyHint(false)}
+            className="ml-0.5 rounded-full p-0.5 hover:bg-muted hover:text-foreground cursor-pointer"
+          >
+            <X className="size-3" />
+          </button>
+        </div>
+      ) : null}
+
+      {/* Right Slide-Over Venture Dossier Sheet with Prev/Next Stepper */}
       <Sheet
         open={sheetOpen}
         onOpenChange={setSheetOpen}
+        headerNav={
+          activeDetailIndex >= 0 ? (
+            <div className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-background/80 p-0.5">
+              <button
+                type="button"
+                disabled={activeDetailIndex <= 0}
+                onClick={() => stepActiveDetail(-1)}
+                title="上一条赛道 (快捷键 K / ↑)"
+                aria-label="上一条赛道"
+                className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-35 cursor-pointer"
+              >
+                <ChevronUp className="size-3.5" />
+              </button>
+              <span className="px-1 font-mono text-[10px] text-muted-foreground tabular-nums">
+                {activeDetailIndex + 1}/{items.length}
+              </span>
+              <button
+                type="button"
+                disabled={activeDetailIndex >= items.length - 1}
+                onClick={() => stepActiveDetail(1)}
+                title="下一条赛道 (快捷键 J / ↓)"
+                aria-label="下一条赛道"
+                className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-35 cursor-pointer"
+              >
+                <ChevronDown className="size-3.5" />
+              </button>
+            </div>
+          ) : null
+        }
         title={
-          activeDetail
-            ? `${activeDetail.keyword} · ${Number(activeDetail.opportunity_score || 0).toFixed(1)}分`
-            : "赛道全维解剖"
+          activeDetail ? (
+            <span className="inline-flex items-center gap-2">
+              <span>{activeDetail.keyword}</span>
+              <Badge variant="emerald" className="font-mono text-[10.5px]">
+                {Number(activeDetail.opportunity_score || 0).toFixed(1)} 分
+              </Badge>
+            </span>
+          ) : (
+            "赛道全维解剖"
+          )
         }
         subtitle={
           activeDetail
@@ -4453,15 +4267,18 @@ function RadarHomePage() {
                       : "text-amber-500"
                   )}
                 />
-                {shortlistKeywords.includes(activeDetail.keyword)
-                  ? "已入组合池"
-                  : "入组合池"}
+                <span className="hidden sm:inline">
+                  {shortlistKeywords.includes(activeDetail.keyword)
+                    ? "已入池"
+                    : "入池"}
+                </span>
               </Button>
             ) : null}
             {activeIcMemo ? (
               <Button
                 variant="outline"
                 size="sm"
+                className="hidden md:inline-flex"
                 onClick={async () => {
                   await copyToClipboard(activeIcMemo);
                   toast.success(
@@ -4473,6 +4290,7 @@ function RadarHomePage() {
               </Button>
             ) : null}
             <Button
+              variant="emerald"
               size="sm"
               onClick={async () => {
                 if (activeDetail?.cursor_context_markdown) {
@@ -4482,7 +4300,7 @@ function RadarHomePage() {
               }}
             >
               <Copy className="size-3.5" />
-              复制立项包
+              立项包
             </Button>
           </div>
         }
@@ -4495,7 +4313,7 @@ function RadarHomePage() {
               value={sheetTab}
               onValueChange={setSheetTab}
             />
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               {activeDetail?.keyword ? (
                 <Button
                   variant="outline"
@@ -4508,7 +4326,7 @@ function RadarHomePage() {
                     });
                   }}
                 >
-                  估值与深度报告
+                  独立估值报告
                   <ArrowUpRight className="size-3.5" />
                 </Button>
               ) : null}
@@ -4518,8 +4336,8 @@ function RadarHomePage() {
                 loading={enriching}
                 onClick={enrichActiveKeyword}
               >
-                <Sparkles className="size-3.5" />
-                边缘深抓 L5
+                <Sparkles className="size-3.5 text-emerald-500" />
+                深抓 L5
               </Button>
             </div>
           </div>
@@ -4531,12 +4349,13 @@ function RadarHomePage() {
           ) : null}
 
           {activeVentureThesis && !loadingDetail ? (
-            <div className="grid grid-cols-3 gap-2.5 rounded-xl border border-amber-500/25 bg-amber-500/[0.04] p-3 text-xs">
+            <div className="grid grid-cols-3 gap-2 sm:gap-2.5 rounded-xl border border-amber-500/25 bg-amber-500/[0.04] p-2.5 sm:p-3 text-xs">
               <div>
-                <div className="flex items-center gap-1 text-[10.5px] text-muted-foreground">
-                  <span>📐 8% 份额估算 ARR</span>
+                <div className="flex items-center gap-1 text-[10px] sm:text-[10.5px] text-muted-foreground">
+                  <ProvenanceDot tier="estimated" />
+                  <span className="truncate">8% 份额 ARR</span>
                 </div>
-                <div className="font-mono text-sm font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                <div className="mt-0.5 font-mono text-xs sm:text-sm font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
                   {formatCompactUsd(
                     activeVentureThesis.scenarios[1].net_arr_usd
                   )}
@@ -4544,29 +4363,31 @@ function RadarHomePage() {
                 </div>
               </div>
               <div>
-                <div className="text-[10.5px] text-muted-foreground">
-                  📐 预估退出估值 (4.2x)
+                <div className="text-[10px] sm:text-[10.5px] text-muted-foreground truncate">
+                  退出估值 (4.2x)
                 </div>
-                <div className="font-mono text-sm font-bold tabular-nums">
+                <div className="mt-0.5 font-mono text-xs sm:text-sm font-bold tabular-nums">
                   {formatCompactUsd(
                     activeVentureThesis.scenarios[1].exit_valuation_usd
                   )}
                 </div>
               </div>
               <div>
-                <div className="text-[10.5px] text-muted-foreground">
-                  📐 测算最高点击出价 (CPT)
+                <div className="text-[10px] sm:text-[10.5px] text-muted-foreground truncate">
+                  最高 CPT 出价
                 </div>
-                <div className="font-mono text-sm font-bold tabular-nums">
-                  ${activeVentureThesis.unit_economics.max_asa_cpt_usd} / tap
+                <div className="mt-0.5 font-mono text-xs sm:text-sm font-bold tabular-nums">
+                  ${activeVentureThesis.unit_economics.max_asa_cpt_usd}
                 </div>
               </div>
             </div>
           ) : null}
 
           {loadingDetail || !activeDetail ? (
-            <div className="flex items-center justify-center py-16 text-muted-foreground">
-              <Loader2 className="size-6 animate-spin" />
+            <div className="space-y-3 py-2">
+              <Skeleton className="h-24 w-full rounded-xl" />
+              <Skeleton className="h-36 w-full rounded-xl" />
+              <Skeleton className="h-36 w-full rounded-xl" />
             </div>
           ) : sheetTab === "arena" ? (
             <TrackArenaPanel
@@ -4631,7 +4452,8 @@ function RadarHomePage() {
                                 <strong className="text-sm">{c.name}</strong>
                               )}
                               <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                                {c.rating ?? "-"}★ ({c.rating_count || 0})
+                                {c.rating ?? "-"}★ (
+                                {formatCompactCount(c.rating_count || 0)})
                                 {c.current_version_rating &&
                                 c.current_version_rating !== c.rating
                                   ? ` · 现版 ${c.current_version_rating}★`
@@ -4645,7 +4467,7 @@ function RadarHomePage() {
                               title="打开 360° 评分数、榜单排名、内购与发版双轴趋势图"
                             >
                               <Activity className="size-3 text-emerald-500" />
-                              360°曲线 & 发版
+                              360°曲线
                             </Button>
                           </div>
                           {c.subtitle ? (
@@ -4654,7 +4476,7 @@ function RadarHomePage() {
                             </div>
                           ) : null}
                           <div className="text-[11px] text-muted-foreground">
-                            作者：{c.seller_name} · v{c.version || "?"} ·{" "}
+                            {c.seller_name} · v{c.version || "?"} ·{" "}
                             {c.file_size_mb || "-"} · iOS{" "}
                             {c.minimum_os_version || "?"}+ · 上线{" "}
                             {c.age_days ?? "-"}d · 更新{" "}
@@ -4668,14 +4490,14 @@ function RadarHomePage() {
                                   rel="noopener noreferrer"
                                   className="text-blue-600 hover:underline dark:text-blue-400"
                                 >
-                                  开发者官网 ↗
+                                  官网 ↗
                                 </a>
                               </>
                             ) : null}
                           </div>
                           <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
                             <ProvenanceBadge tier="official" />
-                            <span>💰 官方内购价目：{iaps}</span>
+                            <span>官方内购价目：{iaps}</span>
                           </div>
                         </div>
                       </div>
@@ -4691,7 +4513,7 @@ function RadarHomePage() {
                       ) : null}
 
                       {(c.screenshot_urls || []).length > 0 ? (
-                        <div className="flex gap-2 overflow-x-auto pb-1">
+                        <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
                           {c.screenshot_urls
                             .slice(0, 7)
                             .map((u: string, i: number) => (
@@ -4700,13 +4522,13 @@ function RadarHomePage() {
                                 href={u}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="shrink-0"
+                                className="shrink-0 overflow-hidden rounded-lg border border-border transition-transform hover:scale-[1.02]"
                               >
                                 <img
                                   src={u}
                                   loading="lazy"
                                   alt={`${c.name} screenshot ${i + 1}`}
-                                  className="h-44 w-auto rounded-lg border border-border object-cover"
+                                  className="h-44 w-auto object-cover"
                                 />
                               </a>
                             ))}
@@ -4762,7 +4584,7 @@ function RadarHomePage() {
               })}
             </div>
           ) : sheetTab === "pain_clusters" ? (
-            <div className="space-y-4">
+            <div className="space-y-3">
               {activePainClusters.length > 0 ? (
                 <div className="space-y-2.5">
                   {activePainClusters.map((cl: any) => (
@@ -4781,7 +4603,7 @@ function RadarHomePage() {
                         {cl.samples.map((s: any, i: number) => (
                           <div
                             key={i}
-                            className="rounded border border-rose-500/20 bg-rose-500/5 px-2.5 py-1.5 text-[11px] text-muted-foreground"
+                            className="rounded-lg border-l-2 border-rose-500/70 bg-rose-500/[0.05] px-2.5 py-1.5 text-[11px] text-muted-foreground"
                           >
                             <strong className="text-rose-600 dark:text-rose-400">
                               {s.app_name} ({s.rating}★)：
@@ -4795,7 +4617,7 @@ function RadarHomePage() {
                 </div>
               ) : (
                 <p className="text-xs text-muted-foreground">
-                  暂无 1–2 星差评样本，可点击右上角「边缘深抓 L5」立即补齐。
+                  暂无 1–2 星差评样本，可点击右上角「深抓 L5」立即补齐。
                 </p>
               )}
             </div>
@@ -4819,10 +4641,11 @@ function RadarHomePage() {
                     }}
                   >
                     <Download className="size-3.5" />
-                    下载 IC 投资备忘录 (.md)
+                    下载 IC 备忘录 (.md)
                   </Button>
                 ) : null}
                 <Button
+                  variant="emerald"
                   size="sm"
                   onClick={() => {
                     const blob = new Blob(
@@ -4838,10 +4661,10 @@ function RadarHomePage() {
                   }}
                 >
                   <Download className="size-3.5" />
-                  下载 Cursor 立项规格书 (.md)
+                  下载 Cursor 规格书 (.md)
                 </Button>
               </div>
-              <pre className="overflow-x-auto rounded-lg border border-border bg-muted/40 p-3.5 font-mono text-xs leading-relaxed whitespace-pre-wrap">
+              <pre className="overflow-x-auto rounded-xl border border-border bg-muted/40 p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap">
                 {activeDetail.cursor_context_markdown}
               </pre>
             </div>
@@ -4971,7 +4794,92 @@ function RadarHomePage() {
         }}
       />
 
-      {/* Global ⌘K Command Palette (Tracks + All 5,614+ D1 Apps + Live Unindexed Apple App Store) */}
+      {/* Mobile Native Frosted-Glass Bottom Tab Bar (Thumb-Zone Navigation) */}
+      <nav
+        aria-label="移动端底部主导航"
+        className="lg:hidden fixed inset-x-0 bottom-0 z-40 border-t border-border/85 bg-card/92 backdrop-blur-xl pb-safe shadow-[0_-4px_20px_rgba(0,0,0,0.08)]"
+      >
+        <div className="grid grid-cols-5 h-14 max-w-lg mx-auto">
+          {[
+            {
+              id: "tracks",
+              label: "赛道",
+              icon: Radar,
+              active: isTracksView,
+              onClick: () => selectWorkspaceModule("table"),
+            },
+            {
+              id: "apps",
+              label: "应用库",
+              icon: Smartphone,
+              active: viewMode === "apps",
+              onClick: () => selectWorkspaceModule("apps"),
+            },
+            {
+              id: "movers",
+              label: "异动",
+              icon: Activity,
+              active: viewMode === "movers",
+              liveDot: true,
+              onClick: () => selectWorkspaceModule("movers"),
+            },
+            {
+              id: "acquisitions",
+              label: "并购",
+              icon: Crosshair,
+              active: viewMode === "acquisitions",
+              onClick: () => selectWorkspaceModule("acquisitions"),
+            },
+            {
+              id: "more",
+              label: "更多",
+              icon: Menu,
+              active:
+                mobileNavOpen ||
+                viewMode === "empires" ||
+                viewMode === "portfolio",
+              badge:
+                shortlistKeywords.length +
+                comparedTrackObjects.length +
+                comparedApps.length,
+              onClick: () => setMobileNavOpen(true),
+            },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={tab.onClick}
+                className={cn(
+                  "relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors cursor-pointer active:scale-95",
+                  tab.active
+                    ? "text-emerald-600 dark:text-emerald-400"
+                    : "text-muted-foreground"
+                )}
+              >
+                {tab.active ? (
+                  <span className="absolute top-0 inset-x-4 h-[2px] rounded-b-full bg-emerald-500" />
+                ) : null}
+                <span className="relative">
+                  <Icon className="size-[18px]" />
+                  {tab.liveDot ? (
+                    <span className="absolute -right-1 -top-0.5 size-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  ) : null}
+                  {tab.badge && tab.badge > 0 ? (
+                    <span className="absolute -right-2.5 -top-1 inline-flex min-w-3.5 items-center justify-center rounded-full bg-emerald-500 px-1 font-mono text-[8.5px] font-bold text-white dark:text-slate-950">
+                      {tab.badge}
+                    </span>
+                  ) : null}
+                </span>
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Global ⌘K Command Palette */}
       <CommandPalette
         open={cmdOpen}
         onOpenChange={setCmdOpen}
@@ -4983,7 +4891,12 @@ function RadarHomePage() {
           navigate({ to: "/opportunity/$keyword", params: { keyword: kw } })
         }
         onSelectAppTrajectory={(app) => setActiveMoverApp(app)}
-        onSwitchView={setViewMode}
+        onSwitchView={(nextMode) => {
+          setViewMode(nextMode);
+          if (nextMode === "table" || nextMode === "cards") {
+            setTracksLayout(nextMode);
+          }
+        }}
         onApplyPreset={applyPreset}
         onExportCsv={handleExportCsv}
       />

@@ -924,6 +924,288 @@ test("Cloudflare Worker + D1 + R2 + Glisse Static Assets end-to-end verification
       String(comp0.app_id),
       "Expected MCP shipfast_app_trajectory to return 360° app dossier"
     );
+
+    // 12. V5 Market Precision Engine: 15m ASA Trends, Organic Difficulty (0-100), ASA Funnel ROAS, Astro CSV & MCP
+    const {
+      classifyAsaPopularityTrend,
+      computeOrganicRankingDifficulty,
+      simulateAsaAcquisitionEconomics,
+    } = await import("../src/lib/market-precision.js");
+    const { parseAstroKeywordsCsv } = await import("../src/lib/orthogonal-signals.js");
+
+    const evergreenTrend = classifyAsaPopularityTrend([
+      { period: "2025-11", sp: 60, rank: 324 },
+      { period: "2026-03", sp: 61, rank: 348 },
+      { period: "2026-07", sp: 60, rank: 365 },
+      { period: "2026-11", sp: 61, rank: 386 },
+    ]);
+    assert.equal(evergreenTrend.status, "evergreen");
+    assert.equal(evergreenTrend.months_count, 4);
+
+    const accelTrend = classifyAsaPopularityTrend([
+      { period: "2025-11", sp: 42, rank: 490 },
+      { period: "2026-05", sp: 48, rank: 410 },
+      { period: "2026-11", sp: 55, rank: 310 },
+    ]);
+    assert.equal(accelTrend.status, "accelerating");
+
+    // Organic difficulty: newcomer breakouts in Top 10 must sharply reduce difficulty vs locked giants
+    const breakoutEasyDiff = computeOrganicRankingDifficulty(
+      { keyword: "time card calculator" },
+      [
+        { name: "Hours Tracker", subtitle: "Work Log", rating_count: 15000, age_days: 2000, days_since_update: 300, rating: 3.9 },
+        { name: "Shift Log New", subtitle: "Clock In", rating_count: 45, age_days: 75, days_since_update: 10, rating: 4.8 },
+        { name: "Quick Punch", subtitle: "Hours", rating_count: 88, age_days: 110, days_since_update: 14, rating: 4.6 },
+        { name: "Old Timecard", subtitle: "", rating_count: 120, age_days: 1800, days_since_update: 450, rating: 3.7 },
+      ]
+    );
+    const lockedGiantDiff = computeOrganicRankingDifficulty(
+      { keyword: "invoice maker" },
+      [
+        { name: "Invoice Maker Pro", subtitle: "Estimate & Billing", rating_count: 95000, age_days: 2500, days_since_update: 7, rating: 4.8 },
+        { name: "Invoice Maker Simple", subtitle: "Receipt PDF", rating_count: 64000, age_days: 2100, days_since_update: 12, rating: 4.8 },
+        { name: "Invoice Maker & Billing", subtitle: "Business", rating_count: 42000, age_days: 1900, days_since_update: 15, rating: 4.7 },
+        { name: "Invoice Maker Fast", subtitle: "Contractor", rating_count: 28000, age_days: 1600, days_since_update: 20, rating: 4.7 },
+      ]
+    );
+    assert(
+      breakoutEasyDiff.score + 30 < lockedGiantDiff.score,
+      `Expected breakout track (${breakoutEasyDiff.score}) to be >=30 pts easier than locked giant track (${lockedGiantDiff.score})`
+    );
+
+    // Exact ASA Financial Math check against reference scenario ($0.50 CPA, 5% conv, $15 Net LTV -> $10 CAC, $0.75 breakeven CPA, +$250/1k dl, 1.50x ROAS)
+    const refSim = simulateAsaAcquisitionEconomics(
+      { category: "Utilities" },
+      [],
+      { cpaDownloadUsd: 0.5, tapToInstallPct: 50, downloadToPaidPct: 5.0, netLtvUsd: 15.0 }
+    );
+    assert.equal(refSim.outputs.paid_user_cac_usd, 10.0);
+    assert.equal(refSim.outputs.breakeven_cpa_download_usd, 0.75);
+    assert.equal(refSim.outputs.profit_per_1000_downloads_usd, 250);
+    assert.equal(refSim.outputs.roas_multiple, 1.5);
+
+    const astroParsed = parseAstroKeywordsCsv("Keyword,Popularity,Difficulty\ntime card calculator,43,31\nseries 7,38,24\n");
+    assert.equal(astroParsed.length, 2);
+    assert.equal(astroParsed[0].keyword, "time card calculator");
+    assert.equal(astroParsed[0].popularity_1_100, 43);
+
+    const diffSortResp = await worker.fetch(
+      new Request("http://edge.local/api/opportunities?sort=difficulty_asc"),
+      env,
+      {}
+    );
+    assert.equal(diffSortResp.status, 200);
+    const diffSortJson = await diffSortResp.json();
+    if (diffSortJson.items.length >= 2) {
+      assert(
+        diffSortJson.items[0].organic_difficulty.score <=
+          diffSortJson.items[diffSortJson.items.length - 1].organic_difficulty.score,
+        "Expected difficulty_asc sort order"
+      );
+    }
+
+    const mcpPrecResp = await worker.fetch(
+      new Request("http://edge.local/api/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 103,
+          method: "tools/call",
+          params: {
+            name: "shipfast_track_precision",
+            arguments: { keyword: arenaKeyword, cpt_usd: 1.5 },
+          },
+        }),
+      }),
+      env,
+      {}
+    );
+    assert.equal(mcpPrecResp.status, 200);
+    const mcpPrecJson = await mcpPrecResp.json();
+    assert(
+      typeof mcpPrecJson.result?.structuredContent?.organic_ranking_difficulty?.score === "number",
+      "Expected organic_ranking_difficulty score in MCP shipfast_track_precision"
+    );
+    assert.equal(
+      mcpPrecJson.result?.structuredContent?.asa_acquisition_economics?.inputs?.cpt_usd,
+      1.5
+    );
+
+    const mcpCrossResp = await worker.fetch(
+      new Request("http://edge.local/api/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 104,
+          method: "tools/call",
+          params: {
+            name: "shipfast_cross_verify_track",
+            arguments: { keyword: arenaKeyword, live_probe: false },
+          },
+        }),
+      }),
+      env,
+      {}
+    );
+    assert.equal(mcpCrossResp.status, 200);
+    const mcpCrossJson = await mcpCrossResp.json();
+    assert(
+      Array.isArray(mcpCrossJson.result?.structuredContent?.top5_cross_platform),
+      "Expected top5_cross_platform array in MCP shipfast_cross_verify_track"
+    );
+
+    // 13. Zero-Token HTTP Open API (/api/v1/* + /api/openapi.json + Batch + Security Guard + Custom CF SEO Proxy)
+    const toolsCatResp = await worker.fetch(new Request("http://edge.local/api/v1/tools"), env, {});
+    assert.equal(toolsCatResp.status, 200);
+    assert.equal(toolsCatResp.headers.get("x-auth-mode"), "public-zero-token");
+    assert.equal(toolsCatResp.headers.get("x-credits-charged"), "0");
+    const toolsCatJson = await toolsCatResp.json();
+    assert.equal(toolsCatJson.ok, true);
+    assert.equal(toolsCatJson.token_required, false);
+    assert.equal(toolsCatJson.total_tools, 11);
+    assert(toolsCatJson.tools.some((t) => t.tool === "search_tracks" && t.auth_required === false));
+
+    const openApiResp = await worker.fetch(new Request("http://edge.local/api/openapi.json"), env, {});
+    assert.equal(openApiResp.status, 200);
+    const openApiJson = await openApiResp.json();
+    assert.equal(openApiJson.openapi, "3.1.0");
+    assert.deepEqual(openApiJson.security, []);
+    assert(openApiJson.paths["/api/v1/search_tracks"]?.get && openApiJson.paths["/api/v1/search_tracks"]?.post);
+    assert(openApiJson.paths["/api/v1/track_precision"]?.post);
+
+    const kitResp = await worker.fetch(
+      new Request("http://edge.local/api/v1/agent-kit?format=openai"),
+      env,
+      {}
+    );
+    assert.equal(kitResp.status, 200);
+    const kitJson = await kitResp.json();
+    assert.equal(kitJson.token_required, false);
+    assert.equal(kitJson.tools.length, 11);
+    assert.equal(kitJson.tools[0].type, "function");
+
+    // Zero-token GET with typed query parameter coercion (limit=3, grade=SA)
+    d1.resetCounter();
+    const httpGetResp = await worker.fetch(
+      new Request("http://edge.local/api/v1/search_tracks?grade=SA&sort=asa_desc&limit=3"),
+      env,
+      {}
+    );
+    assert.equal(httpGetResp.status, 200);
+    assert(d1.queryCount <= 6, `Expected <=6 D1 queries on /api/v1/search_tracks, got ${d1.queryCount}`);
+    const httpGetJson = await httpGetResp.json();
+    assert.equal(httpGetJson.ok, true);
+    assert.equal(httpGetJson.auth, "public_zero_token");
+    assert.equal(httpGetJson.credits.charged, 0);
+    assert(httpGetJson.data.returned <= 3 && httpGetJson.data.returned >= 1);
+    assert(
+      httpGetJson.data.items.every(
+        (it) => it.replicability?.grade === "S" || it.replicability?.grade === "A"
+      )
+    );
+
+    // Zero-token POST JSON (and ?raw=1 direct unwrap mode)
+    d1.resetCounter();
+    const httpPostResp = await worker.fetch(
+      new Request("http://edge.local/api/v1/track_precision?raw=1", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ keyword: arenaKeyword, cpt_usd: 1.4 }),
+      }),
+      env,
+      {}
+    );
+    assert.equal(httpPostResp.status, 200);
+    const httpPostRaw = await httpPostResp.json();
+    assert.equal(httpPostRaw.keyword, arenaKeyword);
+    assert.equal(httpPostRaw.asa_acquisition_economics.inputs.cpt_usd, 1.4);
+
+    // Zero-token POST /api/v1/batch parallel multi-tool call
+    d1.resetCounter();
+    const httpBatchResp = await worker.fetch(
+      new Request("http://edge.local/api/v1/batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          calls: [
+            { tool: "stats", args: { country: "US" } },
+            { tool: "shipfast_search_apps", args: { q: "Work Hours", live_fallback: false, limit: 2 } },
+          ],
+        }),
+      }),
+      env,
+      {}
+    );
+    assert.equal(httpBatchResp.status, 200);
+    const httpBatchJson = await httpBatchResp.json();
+    assert.equal(httpBatchJson.ok, true);
+    assert.equal(httpBatchJson.results.length, 2);
+    assert.equal(httpBatchJson.results[0].ok, true);
+    assert.equal(httpBatchJson.results[1].ok, true);
+
+    // Security guard: unauthenticated public caller passing live_probe:true MUST NOT mutate D1!
+    d1.resetCounter();
+    const guardedCrossResp = await worker.fetch(
+      new Request("http://edge.local/api/v1/cross_verify_track", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ keyword: arenaKeyword, live_probe: true }),
+      }),
+      env,
+      {}
+    );
+    assert.equal(guardedCrossResp.status, 200);
+    const guardedCrossJson = await guardedCrossResp.json();
+    assert.equal(guardedCrossJson.ok, true);
+    assert(
+      String(guardedCrossJson.meta?.live_probe_mode || "").includes("cached_d1_read_only"),
+      "Expected unauthenticated live_probe:true to safely downgrade to cached_d1_read_only"
+    );
+
+    // Custom Zero-Token Cloudflare Worker SEO Endpoint verification (no WEBCAFE_TOKEN needed!)
+    const { fetchWebCafeKeywordsBatch, fetchWebCafeDomainsBatch } = await import(
+      "../src/lib/orthogonal-signals.js"
+    );
+    let capturedAuthHeader = null;
+    const sampleDom = ["hourstrackerapp", "com"].join(".");
+    const mockCfSeoFetch = async (reqUrl, init = {}) => {
+      capturedAuthHeader = init.headers?.Authorization || null;
+      if (String(reqUrl).includes("lookup_keywords")) {
+        return new Response(
+          JSON.stringify({
+            items: [{ keyword: "time card calculator", search_volume: 49500, cpc: 1.85, kd: 34 }],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          items: [{ domain: sampleDom, monthly_visits: 68000, dr: 52 }],
+        }),
+        { status: 200 }
+      );
+    };
+    const zeroTokKw = await fetchWebCafeKeywordsBatch(
+      ["time card calculator"],
+      "",
+      { baseUrl: "http://edge.local/seo-proxy" },
+      mockCfSeoFetch
+    );
+    assert.equal(zeroTokKw.configured, true);
+    assert.equal(zeroTokKw.mode, "custom_cf_worker_zero_token");
+    assert.equal(capturedAuthHeader, null, "Zero-token custom CF SEO worker must omit Authorization header");
+    assert.equal(zeroTokKw.items[0]?.google_monthly_searches, 49500);
+
+    const zeroTokDom = await fetchWebCafeDomainsBatch(
+      [sampleDom],
+      "",
+      { baseUrl: "http://edge.local/seo-proxy" },
+      mockCfSeoFetch
+    );
+    assert.equal(zeroTokDom.configured, true);
+    assert.equal(zeroTokDom.by_domain.get(sampleDom)?.monthly_visits, 68000);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

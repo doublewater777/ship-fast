@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit",
     "cf:typegen": "wrangler types",
     "cf:migrate:local": "npx wrangler d1 migrations apply ship-fast-radar-db --local",
-    "cf:migrate:remote": "npx wrangler d1 migrations apply ship-fast-radar-db --remote",
+    "cf:migrate:remote": "node scripts/cf_exec.mjs d1 migrations apply ship-fast-radar-db --remote",
     "cf:export": "python3 scripts/export_to_cloudflare.py --out-dir data/cloudflare_export",
     "cf:sync:local": "bash scripts/sync_to_cloudflare.sh --local",
     "cf:sync:remote": "bash scripts/sync_to_cloudflare.sh --remote",
@@ -22,9 +22,11 @@
     "radar:patrol": "python3 scripts/daily_patrol.py",
     "radar:launchd": "bash scripts/install_launchd_patrol.sh",
     "radar:asa": "node scripts/sync_asa_popularity.mjs",
+    "radar:orthogonal": "node scripts/sync_orthogonal_signals.mjs",
     "shipfast": "node scripts/shipfast_cli.mjs",
     "mcp": "node scripts/shipfast_mcp.mjs",
-    "cf:deploy": "vite build && npx wrangler deploy",
+    "cf:deploy": "vite build && node scripts/cf_exec.mjs deploy",
+    "cf:release": "CI=1 node scripts/cf_exec.mjs d1 migrations apply ship-fast-radar-db --remote && vite build && node scripts/cf_exec.mjs deploy && python3 scripts/push_delta_to_cloudflare.py",
     "test": "python3 scripts/test_scanner_resume.py && python3 scripts/test_web_dashboard.py && node --test scripts/test_cloudflare_worker.mjs"
   },
   "dependencies": {

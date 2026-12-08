@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import {
   captureSnapshotsAtEdge,
   checkWriteAuth,
+  crossVerifyTrackAtEdge,
   enrichKeywordAtEdge,
   jsonResponse,
   patrolChartsAtEdge,
@@ -39,6 +40,16 @@ export const Route = createFileRoute("/api/scan/trigger")({
             is_running: false,
             result: out,
             message: `⚡ 已在边缘节点完成「${body.keyword}」无损商店页 + 全星评论抓取并归档 R2`,
+          });
+        }
+
+        if (mode === "cross_verify_track" && body.keyword) {
+          const out = await crossVerifyTrackAtEdge(env, body.keyword, country);
+          return jsonResponse({
+            started: true,
+            is_running: false,
+            result: out,
+            message: `🔍 已完成「${body.keyword}」跨源硬事实核验：Google Play 同名包命中 ${out.google_play_matched_count}/${out.competitors_verified.length} 款 · Reddit 讨论采样已刷新`,
           });
         }
 

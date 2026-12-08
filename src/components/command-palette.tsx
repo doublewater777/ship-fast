@@ -213,12 +213,12 @@ export function CommandPalette({
   return (
     <BaseDialog.Root open={open} onOpenChange={onOpenChange}>
       <BaseDialog.Portal>
-        <BaseDialog.Backdrop className="fixed inset-0 z-[65] bg-black/50 backdrop-blur-[2px]" />
+        <BaseDialog.Backdrop className="animate-sf-fade fixed inset-0 z-[65] bg-black/55 backdrop-blur-[3px]" />
         <BaseDialog.Popup
           aria-label="全局真机应用与赛道快搜面板"
-          className="fixed left-1/2 top-[10%] z-[65] flex w-[min(720px,94vw)] -translate-x-1/2 flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl outline-none"
+          className="animate-sf-cmd fixed left-1/2 top-3 sm:top-[10%] z-[65] flex w-[94vw] sm:w-[min(720px,94vw)] max-h-[84dvh] -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-2xl outline-none"
         >
-          <div className="flex items-center gap-2.5 border-b border-border px-3.5 py-2.5">
+          <div className="flex items-center gap-2.5 border-b border-border/80 px-3.5 sm:px-4 py-2.5 sm:py-3">
             {searchingApps || loadingLiveApple ? (
               <Loader2 className="size-4 shrink-0 animate-spin text-emerald-500" />
             ) : (
@@ -229,8 +229,8 @@ export function CommandPalette({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={handleInputKeyDown}
-              placeholder="搜全库 5,614+ 真机 App、赛道、开发者、App ID、Bundle ID 或直接粘贴 App Store 链接…"
-              className="h-7 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground outline-none"
+              placeholder="搜全库 5,614+ App、赛道、开发者或粘贴商店链接…"
+              className="h-8 sm:h-7 flex-1 bg-transparent text-base sm:text-xs text-foreground placeholder:text-muted-foreground outline-none"
             />
             {query ? (
               <button
@@ -249,94 +249,94 @@ export function CommandPalette({
           <div className="max-h-[68vh] overflow-y-auto p-2 space-y-3">
             {!query.trim() ? (
               <div>
-                <div className="px-2 pb-1 text-[10.5px] font-medium text-muted-foreground">
-                  七大机构级投研工作台与一键选品策略
+                <div className="px-2 pb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground/80">
+                  投研工作台与一键选品策略
                 </div>
                 <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
                   <button
                     type="button"
                     onClick={() => runAndClose(() => onSwitchView("apps"))}
-                    className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-accent cursor-pointer"
+                    className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-accent transition-colors cursor-pointer"
                   >
                     <Smartphone className="size-3.5 text-blue-500 shrink-0" />
-                    <span>📱 打开「真机应用总库 (5,614+ Apps 全量检索)」</span>
+                    <span>打开「真机应用总库 (5,614+ 全量检索)」</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => runAndClose(() => onSwitchView("portfolio"))}
-                    className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-accent cursor-pointer"
+                    className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-accent transition-colors cursor-pointer"
                   >
                     <Briefcase className="size-3.5 text-emerald-500 shrink-0" />
-                    <span>💼 打开「立项组合沙盘 & 基金回报模拟器」</span>
+                    <span>打开「立项组合沙盘 & 回报模拟器」</span>
                   </button>
                   <button
                     type="button"
                     onClick={() =>
                       runAndClose(() => onSwitchView("acquisitions"))
                     }
-                    className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-accent cursor-pointer"
+                    className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-accent transition-colors cursor-pointer"
                   >
-                    <Crosshair className="size-3.5 text-rose-500 shrink-0" />
-                    <span>🎯 打开「断更老品并购 & 竞品词截胡雷达」</span>
+                    <Crosshair className="size-3.5 text-amber-500 shrink-0" />
+                    <span>打开「断更并购 & 竞品词截胡雷达」</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => runAndClose(() => onSwitchView("movers"))}
-                    className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-accent cursor-pointer"
+                    className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-accent transition-colors cursor-pointer"
                   >
                     <Activity className="size-3.5 text-emerald-500 shrink-0" />
-                    <span>⚡ 打开「竞品异动飙升 & 价格/差评预警榜」</span>
+                    <span>打开「异动飙升 & 改价/差评预警榜」</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => runAndClose(() => onSwitchView("empires"))}
-                    className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-accent cursor-pointer"
+                    className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-accent transition-colors cursor-pointer"
                   >
                     <Building2 className="size-3.5 text-violet-500 shrink-0" />
-                    <span>🐋 打开「多包矩阵工作室帝国榜」</span>
+                    <span>打开「多包矩阵工作室帝国榜」</span>
                   </button>
                   <button
                     type="button"
                     onClick={() =>
                       runAndClose(() => onApplyPreset("must_follow"))
                     }
-                    className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-accent cursor-pointer"
+                    className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-accent transition-colors cursor-pointer"
                   >
                     <Sparkles className="size-3.5 text-emerald-500 shrink-0" />
-                    <span>🟢 筛选 S/A 级优先调研赛道 (去假蓝海)</span>
+                    <span>筛选 S/A 级优先调研赛道 (去假蓝海)</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => runAndClose(() => onApplyPreset("cash_cow"))}
-                    className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-accent cursor-pointer"
+                    className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-accent transition-colors cursor-pointer"
                   >
                     <TrendingUp className="size-3.5 text-emerald-500 shrink-0" />
-                    <span>💰 筛选高现金流赛道 (Top5 月总收入 ≥$25k)</span>
+                    <span>筛选高现金流赛道 (月入 ≥$25k)</span>
                   </button>
                   <button
                     type="button"
                     onClick={() =>
                       runAndClose(() => onApplyPreset("pain_snipe"))
                     }
-                    className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-accent cursor-pointer"
+                    className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-accent transition-colors cursor-pointer"
                   >
                     <Flame className="size-3.5 text-rose-500 shrink-0" />
-                    <span>🔥 筛选老品口碑崩盘可截胡赛道</span>
+                    <span>筛选老品口碑崩盘可截胡赛道</span>
                   </button>
                   <button
                     type="button"
                     onClick={() =>
                       runAndClose(() => onApplyPreset("locale_arb"))
                     }
-                    className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-accent cursor-pointer"
+                    className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-accent transition-colors cursor-pointer"
                   >
                     <Globe2 className="size-3.5 text-violet-500 shrink-0" />
-                    <span>🌍 筛选德日法西跨区套利赛道</span>
+                    <span>筛选德日法西跨区套利赛道</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => runAndClose(onExportCsv)}
-                    className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-accent cursor-pointer"
+                    className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-accent transition-colors cursor-pointer"
                   >
                     <Download className="size-3.5 text-muted-foreground shrink-0" />
                     <span>导出当前尽调数据室 (.CSV)</span>
@@ -569,7 +569,7 @@ export function CommandPalette({
                       <Globe2 className="size-3.5 text-blue-500" />
                     )}
                     <span>
-                      🌐 向 Apple 官方美区 App Store 实时检索「
+                      向 Apple 官方美区 App Store 实时检索「
                       <strong className="text-foreground">{query.trim()}</strong>
                       」（含未入库新应用）
                     </span>
@@ -580,6 +580,26 @@ export function CommandPalette({
                 </button>
               </div>
             ) : null}
+          </div>
+
+          <div className="flex items-center justify-between border-t border-border/80 bg-muted/35 px-4 py-2 text-[10.5px] text-muted-foreground">
+            <div className="flex items-center gap-3">
+              <span className="inline-flex items-center gap-1">
+                <kbd className="rounded border border-border bg-background px-1 font-mono text-[9.5px]">↑↓</kbd>
+                切换
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="rounded border border-border bg-background px-1 font-mono text-[9.5px]">↵</kbd>
+                打开
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="rounded border border-border bg-background px-1 font-mono text-[9.5px]">ESC</kbd>
+                关闭
+              </span>
+            </div>
+            <span className="font-mono text-[10px] opacity-80">
+              支持直接粘贴 apps.apple.com 链接或 App ID
+            </span>
           </div>
         </BaseDialog.Popup>
       </BaseDialog.Portal>

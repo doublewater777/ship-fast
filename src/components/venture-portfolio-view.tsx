@@ -136,12 +136,14 @@ export function VenturePortfolioView({
         <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-semibold tracking-tight flex items-center gap-1.5">
-                <Briefcase className="size-4 text-emerald-500" />
-                投委会立项组合沙盘 & 孵化基金资产配置器（Venture Portfolio Allocator）
+              <div className="flex size-7 items-center justify-center rounded-lg bg-emerald-500/12 text-emerald-600 dark:text-emerald-400">
+                <Briefcase className="size-4" />
+              </div>
+              <h2 className="text-sm font-semibold tracking-tight">
+                投委会立项组合沙盘 & 孵化基金资产配置器
               </h2>
               {isUsingAutoBasket ? (
-                <Badge variant="emerald">AI 优选 5 包对冲示范组合</Badge>
+                <Badge variant="emerald">AI 优选 5 包对冲组合</Badge>
               ) : (
                 <Badge variant="blue">
                   自选立项池 ({shortlistKeywords.length} 条赛道)
@@ -149,7 +151,7 @@ export function VenturePortfolioView({
               )}
             </div>
             <p className="text-xs text-muted-foreground">
-              按「每月并行交付 2 款原生工具 + Apple 15% 小微抽成 + ASA 精准获客复利」建模，实时测算现金流回正月份、稳态总 ARR 与 Micro-PE 并购退出回报倍数（MOIC）
+              按「每月并行交付 2 款原生工具 + Apple 15% 小微抽成 + ASA 精准获客复利」建模，实时测算现金流回正月份、稳态总 ARR 与并购退出回报倍数（MOIC）
             </p>
           </div>
 
@@ -164,7 +166,7 @@ export function VenturePortfolioView({
               }}
             >
               <Sparkles className="size-3.5 text-emerald-500" />
-              一键填入 AI 黄金 5 包组合
+              填入 AI 黄金 5 包
             </Button>
             {!isUsingAutoBasket ? (
               <Button
@@ -181,11 +183,11 @@ export function VenturePortfolioView({
             ) : null}
             <Button variant="outline" size="sm" onClick={downloadIcDeck}>
               <Download className="size-3.5" />
-              下载组合 IC 报告 (.md)
+              下载 IC 报告 (.md)
             </Button>
-            <Button size="sm" onClick={copyIcDeck}>
+            <Button variant="emerald" size="sm" onClick={copyIcDeck}>
               <Copy className="size-3.5" />
-              复制 LP / 投委会备忘录
+              复制 LP 备忘录
             </Button>
           </div>
         </CardContent>

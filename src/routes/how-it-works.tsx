@@ -209,9 +209,9 @@ function HowItWorksPage() {
   const cleanKw = verifyKeyword.trim() || "time card calculator";
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
+    <div className="terminal-canvas min-h-screen bg-background text-foreground">
       {/* Top Sticky Bar */}
-      <header className="sticky top-0 z-30 border-b border-border bg-card/85 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-border/85 bg-card/80 backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4">
           <div className="flex items-center gap-2.5 min-w-0">
             <Button
@@ -252,11 +252,33 @@ function HowItWorksPage() {
             ))}
           </nav>
         </div>
+
+        {/* Mobile Horizontal Swipe TOC Strip */}
+        <nav className="flex md:hidden items-center gap-1 overflow-x-auto no-scrollbar border-t border-border/60 px-3 py-1.5 text-[11px]">
+          {[
+            { href: "#calibration", label: "真实流水校准" },
+            { href: "#lineage", label: "采集链路" },
+            { href: "#win-score", label: "评分公式" },
+            { href: "#rejected", label: "排雷反例" },
+            { href: "#blind-spots", label: "已知盲区" },
+            { href: "#verifier", label: "现场验真" },
+            { href: "#mcp", label: "MCP" },
+          ].map((item) => (
+            <a
+              key={item.href}
+              href={item.href}
+              className="shrink-0 rounded-md border border-border/70 bg-background/75 px-2.5 py-1 font-medium text-muted-foreground hover:text-foreground"
+            >
+              {item.label}
+            </a>
+          ))}
+        </nav>
       </header>
 
       <main className="mx-auto max-w-6xl space-y-8 px-4 py-8">
         {/* Hero Manifesto */}
-        <section className="rounded-2xl border border-emerald-500/25 bg-gradient-to-br from-emerald-500/[0.06] via-card to-card p-6 space-y-4">
+        <section className="terminal-card relative overflow-hidden rounded-2xl border border-emerald-500/25 bg-gradient-to-br from-emerald-500/[0.06] via-card to-card p-6 space-y-4">
+          <div className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-emerald-500 via-teal-400/70 to-transparent" />
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="emerald">V1 第一原则：可信度 & 可证伪性</Badge>
             <Badge variant="outline">全站指标支持鼠标悬停移入审计</Badge>
@@ -334,7 +356,82 @@ function HowItWorksPage() {
             </p>
           </div>
 
-          <Card className="overflow-hidden">
+          {/* Mobile Calibration Cards (< md) */}
+          <div className="space-y-2.5 md:hidden">
+            {CALIBRATION_BENCHMARKS.map((row: any) => (
+              <Card key={`mob-${row.key}`}>
+                <CardContent className="p-3.5 space-y-2.5 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {row.icon_url ? (
+                        <img
+                          src={row.icon_url}
+                          alt=""
+                          loading="lazy"
+                          className="size-8 rounded-lg border border-border/60 shrink-0"
+                        />
+                      ) : null}
+                      <div className="min-w-0">
+                        <div className="font-semibold text-foreground truncate">
+                          {row.name}
+                        </div>
+                        <div className="text-[10.5px] text-muted-foreground font-mono tabular-nums">
+                          {formatCompactCount(row.apple_rating_count)}评 ·{" "}
+                          {row.apple_rating}★
+                        </div>
+                      </div>
+                    </div>
+                    <Badge
+                      variant={
+                        row.status === "exact_hit" || row.status === "within_2x"
+                          ? "emerald"
+                          : row.status === "within_3x"
+                            ? "blue"
+                            : row.status === "miss_over"
+                              ? "rose"
+                              : "amber"
+                      }
+                      className="text-[10px] shrink-0"
+                    >
+                      {row.statusLabel}
+                    </Badge>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 rounded-lg border border-border/70 bg-muted/25 p-2 font-mono text-[11px] tabular-nums">
+                    <div>
+                      <div className="font-sans text-[10px] text-muted-foreground">
+                        公开真实
+                      </div>
+                      <div className="font-bold">
+                        {formatCompactUsd(row.disclosed_mrr_usd)}/m
+                      </div>
+                    </div>
+                    <div>
+                      <div className="font-sans text-[10px] text-muted-foreground">
+                        美区估算
+                      </div>
+                      <div>
+                        {formatCompactUsd(row.est_total_monthly_revenue_mid)}/m
+                      </div>
+                    </div>
+                    <div>
+                      <div className="font-sans text-[10px] text-muted-foreground">
+                        全球 (×2.1)
+                      </div>
+                      <div className="font-bold text-emerald-600 dark:text-emerald-400">
+                        {formatCompactUsd(row.global_est_total_monthly_revenue_mid)}
+                        /m
+                      </div>
+                    </div>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    {row.explanation}
+                  </p>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+
+          <Card className="hidden md:block overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>

@@ -54,25 +54,25 @@ export function PkCompareFloatingDock({
   if (trackCnt === 0 && appCnt === 0) return null;
 
   return (
-    <div className="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-emerald-500/40 bg-popover/95 px-4 py-2 text-xs shadow-2xl backdrop-blur">
+    <div className="animate-sf-dock fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom,0px))] lg:bottom-4 left-1/2 z-40 flex max-w-[94vw] -translate-x-1/2 items-center gap-2 sm:gap-2.5 rounded-full border border-emerald-500/35 bg-popover/95 px-3 sm:px-4 py-2 text-xs shadow-2xl ring-1 ring-emerald-500/15 backdrop-blur-md">
       <Scale className="size-4 text-emerald-500 shrink-0" />
-      <span className="font-medium">同屏 PK 对比篮：</span>
+      <span className="font-semibold hidden sm:inline">PK 对比篮</span>
       {trackCnt > 0 ? (
         <Button
           size="xs"
-          variant="default"
+          variant="emerald"
           onClick={() => onOpenModal("tracks")}
         >
-          ⚔️ 对比 {trackCnt} 条赛道
+          对比 {trackCnt} 条赛道
         </Button>
       ) : null}
       {appCnt > 0 ? (
         <Button
           size="xs"
-          variant={trackCnt > 0 ? "secondary" : "default"}
+          variant={trackCnt > 0 ? "secondary" : "emerald"}
           onClick={() => onOpenModal("apps")}
         >
-          📱 对比 {appCnt} 款应用
+          对比 {appCnt} 款应用
         </Button>
       ) : null}
       <button
@@ -157,11 +157,11 @@ export function PkCompareDialog({
             items={[
               {
                 value: "tracks",
-                label: `🎯 赛道 PK (${comparedTracks.length}/4)`,
+                label: `赛道 PK (${comparedTracks.length}/4)`,
               },
               {
                 value: "apps",
-                label: `📱 真机应用 PK (${comparedApps.length}/4)`,
+                label: `真机应用 PK (${comparedApps.length}/4)`,
               },
             ]}
             value={mode}
@@ -196,7 +196,7 @@ export function PkCompareDialog({
             <table className="w-full border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-border bg-muted/45">
-                  <th className="w-40 py-3 pl-3.5 pr-2 font-semibold text-muted-foreground">
+                  <th className="sticky left-0 z-10 bg-muted/95 backdrop-blur w-32 sm:w-40 py-3 pl-3 pr-2 font-semibold text-muted-foreground border-r border-border/60">
                     核心投研维度
                   </th>
                   {enrichedTracks.map((t) => (

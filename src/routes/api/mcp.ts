@@ -30,6 +30,14 @@ export const Route = createFileRoute("/api/mcp")({
               protocolVersion: MCP_PROTOCOL_VERSION,
               serverInfo: MCP_SERVER_INFO,
               endpoint: `${origin}/api/mcp`,
+              http_open_api: {
+                auth_mode: "public_zero_token",
+                token_required: false,
+                base_url: `${origin}/api/v1`,
+                tools_catalog_url: `${origin}/api/v1/tools`,
+                openapi_spec_url: `${origin}/api/openapi.json`,
+                agent_kit_url: `${origin}/api/v1/agent-kit?format=openai`,
+              },
               tools: MCP_TOOLS.map((t) => ({ name: t.name, description: t.description })),
               resources: MCP_RESOURCES,
               client_config_example: {

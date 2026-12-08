@@ -5,16 +5,16 @@ import {
   ArrowUp,
   ExternalLink,
   Globe2,
-  Loader2,
   Scale,
   Smartphone,
-  Sparkles,
   Star,
 } from "lucide-react";
+import { ProvenanceDot } from "@/components/data-provenance-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Select } from "@/components/ui/select";
+import { TableSkeleton } from "@/components/ui/skeleton";
 import { SegmentedTabs } from "@/components/ui/tabs";
 import {
   formatCompactCount,
@@ -25,29 +25,29 @@ import { cn } from "@/lib/utils";
 
 const MONETIZATION_TABS = [
   { value: "ALL", label: "全部变现" },
-  { value: "l5_iap", label: "💰 已抓 L5 内购" },
-  { value: "subscription", label: "🔄 订阅制" },
-  { value: "paid", label: "💵 付费买断" },
-  { value: "free", label: "🆓 免费无内购" },
+  { value: "l5_iap", label: "已抓 L5 内购" },
+  { value: "subscription", label: "订阅制" },
+  { value: "paid", label: "付费买断" },
+  { value: "free", label: "免费无内购" },
 ];
 
 const SIGNAL_TABS = [
   { value: "ALL", label: "全部应用" },
-  { value: "rising_star", label: "🚀 新秀黑马" },
-  { value: "vulnerable", label: "🩸 低分/断更软肋" },
-  { value: "charted", label: "🏆 在榜应用" },
-  { value: "multi_studio", label: "🐋 矩阵厂牌" },
-  { value: "starred", label: "⭐ 我的盯盘" },
+  { value: "rising_star", label: "新秀黑马" },
+  { value: "vulnerable", label: "低分/断更" },
+  { value: "charted", label: "在榜应用" },
+  { value: "multi_studio", label: "矩阵厂牌" },
+  { value: "starred", label: "我的盯盘" },
 ];
 
 const SORT_SELECT_ITEMS = [
-  { value: "relevance", label: "按 🔍 搜索匹配优先" },
-  { value: "revenue_desc", label: "按 📐 估算总月收入（高 → 低）" },
-  { value: "subscription_mrr_desc", label: "按 📐 纯订阅 MRR（高 → 低）" },
-  { value: "ratings_desc", label: "按 🍏 累计评分数（高 → 低）" },
-  { value: "newest_desc", label: "按 🍏 最新上架优先（年轻 → 老牌）" },
-  { value: "stale_desc", label: "按 🍏 断更天数（久 → 近）" },
-  { value: "rating_asc", label: "按 🍏 低分痛点优先（低 → 高）" },
+  { value: "relevance", label: "搜索匹配优先" },
+  { value: "revenue_desc", label: "估算总月收入（高 → 低）" },
+  { value: "subscription_mrr_desc", label: "纯订阅 MRR（高 → 低）" },
+  { value: "ratings_desc", label: "累计评分数（高 → 低）" },
+  { value: "newest_desc", label: "最新上架优先（年轻 → 老牌）" },
+  { value: "stale_desc", label: "断更天数（久 → 近）" },
+  { value: "rating_asc", label: "低分痛点优先（低 → 高）" },
 ];
 
 export interface AppDirectoryViewProps {
@@ -120,16 +120,21 @@ export function AppDirectoryView({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <Smartphone className="size-4 text-blue-500" />
+                <div className="flex size-7 items-center justify-center rounded-lg bg-blue-500/12 text-blue-600 dark:text-blue-400">
+                  <Smartphone className="size-4" />
+                </div>
                 <h2 className="text-sm font-semibold tracking-tight">
-                  📱 全球真机应用总库 & 实时 App Store 穿透检索（{formatCompactCount(totalIndexedApps)} 款已入库 + 全网直连）
+                  全球真机应用总库 & 实时 App Store 穿透检索
                 </h2>
+                <Badge variant="secondary" className="font-mono text-[10px] tabular-nums">
+                  {formatCompactCount(totalIndexedApps)} 款入库 + 全网直连
+                </Badge>
                 {category !== "ALL" ? (
                   <Badge variant="blue">{category}</Badge>
                 ) : null}
                 {liveAppleCount > 0 ? (
                   <Badge variant="blue">
-                    🌐 含 {liveAppleCount} 款 Apple 官方实时结果
+                    含 {liveAppleCount} 款 Apple 实时结果
                   </Badge>
                 ) : null}
               </div>
@@ -158,8 +163,8 @@ export function AppDirectoryView({
           </div>
 
           {/* Filter & Sort Controls */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between pt-1">
+            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center min-w-0">
               <SegmentedTabs
                 ariaLabel="应用变现模式筛选"
                 size="sm"
@@ -176,7 +181,7 @@ export function AppDirectoryView({
               />
             </div>
 
-            <div className="w-60">
+            <div className="w-full sm:w-60 shrink-0">
               <Select
                 ariaLabel="应用列表排序方式"
                 items={SORT_SELECT_ITEMS}
@@ -189,9 +194,7 @@ export function AppDirectoryView({
       </Card>
 
       {loading ? (
-        <div className="flex items-center justify-center py-20 text-muted-foreground">
-          <Loader2 className="size-6 animate-spin" />
-        </div>
+        <TableSkeleton rows={10} />
       ) : visibleApps.length === 0 ? (
         <Card>
           <CardContent className="py-14 text-center space-y-3">
@@ -232,13 +235,176 @@ export function AppDirectoryView({
           </CardContent>
         </Card>
       ) : (
-        <Card className="overflow-hidden">
-          <div className="max-h-[72vh] overflow-auto">
+        <>
+          {/* Mobile-Native App Cards (Zero Horizontal Scroll!) */}
+          <div className="space-y-2.5 md:hidden">
+            {visibleApps.map((app, idx) => {
+              const aid = String(app.app_id);
+              const rev = app.revenue_estimate;
+              const isStarred = starredAppIds.includes(aid);
+              const isCompared = comparedAppIds.includes(aid);
+              const rawTiers: any[] = Array.isArray(app.iap_tiers)
+                ? app.iap_tiers
+                : [];
+              const classifiedPreview = rawTiers.slice(0, 3).map((t) => {
+                const norm = normalizeIapTierMonthly(t);
+                return {
+                  title: t.title,
+                  price: t.price,
+                  isSub: norm ? norm.isSubscription : Boolean(t.is_subscription),
+                };
+              });
+
+              return (
+                <Card
+                  key={`mob-${aid}`}
+                  onClick={() => onOpenApp(app)}
+                  className="overflow-hidden cursor-pointer active:scale-[0.995] transition-transform"
+                >
+                  <CardContent className="p-3.5 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        {app.icon_url_100 ? (
+                          <img
+                            src={app.icon_url_100}
+                            loading="lazy"
+                            alt=""
+                            className="size-10 shrink-0 rounded-xl border border-border/70 object-cover"
+                          />
+                        ) : (
+                          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border bg-muted text-muted-foreground">
+                            <Smartphone className="size-4" />
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono text-[10px] text-muted-foreground">
+                              #{idx + 1}
+                            </span>
+                            <span className="truncate text-sm font-semibold text-foreground">
+                              {app.name}
+                            </span>
+                            {app.is_live_apple_lookup ? (
+                              <Badge
+                                variant="blue"
+                                className="px-1 py-0 text-[9px] shrink-0"
+                              >
+                                实时
+                              </Badge>
+                            ) : null}
+                          </div>
+                          <div className="truncate text-[11px] text-muted-foreground tabular-nums">
+                            {app.seller_name || "未知开发者"} ·{" "}
+                            {app.rating ?? "-"}★ (
+                            {formatCompactCount(app.rating_count || 0)})
+                          </div>
+                        </div>
+                      </div>
+
+                      {rev && rev.total_monthly_revenue_mid > 0 ? (
+                        <div className="shrink-0 text-right font-mono tabular-nums">
+                          <div className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                            {formatCompactUsd(rev.total_monthly_revenue_mid)}/m
+                          </div>
+                          <div className="text-[10px] text-muted-foreground">
+                            {formatCompactCount(rev.monthly_downloads_mid)} 下载
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1">
+                      {classifiedPreview.map((t, i) => (
+                        <Badge
+                          key={i}
+                          variant={t.isSub ? "emerald" : "amber"}
+                          className="px-1.5 py-0 font-mono text-[10px]"
+                        >
+                          {t.isSub ? "订" : "买"} {t.price}
+                        </Badge>
+                      ))}
+                      {app.top_keyword ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenTrack(app.top_keyword);
+                          }}
+                          className="inline-flex items-center rounded border border-blue-500/25 bg-blue-500/10 px-1.5 py-0 text-[10px] font-medium text-blue-700 dark:text-blue-300 cursor-pointer"
+                        >
+                          #{app.best_search_rank || "?"} {app.top_keyword}
+                        </button>
+                      ) : null}
+                      {app.days_since_update !== null &&
+                      app.days_since_update !== undefined ? (
+                        <span
+                          className={cn(
+                            "font-mono text-[10px] ml-auto",
+                            app.days_since_update >= 180
+                              ? "text-rose-600 dark:text-rose-400 font-medium"
+                              : "text-muted-foreground"
+                          )}
+                        >
+                          {app.days_since_update}d前更
+                        </span>
+                      ) : null}
+                    </div>
+
+                    <div
+                      className="flex items-center gap-1.5 border-t border-border/60 pt-2"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="flex-1 h-8"
+                        onClick={() => onOpenApp(app)}
+                      >
+                        <Activity className="size-3.5 text-emerald-500" />
+                        {app.is_live_apple_lookup ? "实时拆解" : "360°拆解"}
+                      </Button>
+                      <Button
+                        variant={isCompared ? "secondary" : "outline"}
+                        size="sm"
+                        className="h-8 px-2.5"
+                        onClick={() => onToggleCompareApp(app)}
+                      >
+                        <Scale className="size-3.5 text-emerald-500" />
+                        {isCompared ? "已PK" : "PK"}
+                      </Button>
+                      <Button
+                        variant={isStarred ? "default" : "outline"}
+                        size="sm"
+                        className="h-8 px-2.5"
+                        onClick={() => onToggleStarApp(app)}
+                        aria-label="盯盘收藏"
+                      >
+                        <Star
+                          className={cn(
+                            "size-3.5",
+                            isStarred ? "fill-current" : "text-amber-500"
+                          )}
+                        />
+                      </Button>
+                    </div>
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
+
+          <Card className="hidden md:block overflow-hidden">
+          <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-xs">
-              <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur">
-                <tr className="border-b border-border text-[11px] font-medium text-muted-foreground">
+              <thead>
+                <tr className="border-b border-border bg-muted/45 text-[11px] font-medium text-muted-foreground">
                   <th className="py-2.5 pl-4 pr-2 w-10">#</th>
-                  <th className="py-2.5 px-2.5">🍏 真机应用 / 开发者 / ID</th>
+                  <th className="py-2.5 px-2.5">
+                    <span className="inline-flex items-center gap-1.5">
+                      <ProvenanceDot tier="official" />
+                      真机应用 / 开发者 / ID
+                    </span>
+                  </th>
                   <th
                     className="py-2.5 px-2.5 text-right cursor-pointer hover:text-foreground select-none"
                     onClick={() =>
@@ -247,11 +413,11 @@ export function AppDirectoryView({
                       )
                     }
                   >
-                    🍏 评分与体量
+                    评分与体量
                     {sortIndicator("ratings_desc")}
                     {sortIndicator("rating_asc")}
                   </th>
-                  <th className="py-2.5 px-2.5">💰 L5 内购档位 (订阅 vs 买断)</th>
+                  <th className="py-2.5 px-2.5">L5 内购档位</th>
                   <th
                     className="py-2.5 px-2.5 text-right cursor-pointer hover:text-foreground select-none"
                     onClick={() =>
@@ -262,9 +428,12 @@ export function AppDirectoryView({
                       )
                     }
                   >
-                    📐 估算总月入 / 订阅 MRR
-                    {sortIndicator("revenue_desc")}
-                    {sortIndicator("subscription_mrr_desc")}
+                    <span className="inline-flex items-center gap-1.5 justify-end">
+                      <ProvenanceDot tier="estimated" />
+                      估算月入 / 纯订
+                      {sortIndicator("revenue_desc")}
+                      {sortIndicator("subscription_mrr_desc")}
+                    </span>
                   </th>
                   <th
                     className="py-2.5 px-2.5 text-right cursor-pointer hover:text-foreground select-none"
@@ -274,12 +443,12 @@ export function AppDirectoryView({
                       )
                     }
                   >
-                    🍏 上线 / 更新
+                    上线 / 更新
                     {sortIndicator("newest_desc")}
                     {sortIndicator("stale_desc")}
                   </th>
-                  <th className="py-2.5 px-2.5">🎯 关联赛道 & 跨区空白</th>
-                  <th className="py-2.5 pl-2 pr-4 text-right">投研动作</th>
+                  <th className="py-2.5 px-2.5">关联赛道 & 跨区空白</th>
+                  <th className="py-2.5 pl-2 pr-4 text-right">操作</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
@@ -538,6 +707,7 @@ export function AppDirectoryView({
             </table>
           </div>
         </Card>
+        </>
       )}
     </div>
   );

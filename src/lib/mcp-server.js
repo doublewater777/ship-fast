@@ -16,6 +16,11 @@ import {
   PROVENANCE_TIERS,
 } from "./methodology-spec.js";
 import {
+  simulateAsaAcquisitionEconomics,
+} from "./market-precision.js";
+import {
+  checkWriteAuth,
+  crossVerifyTrackAtEdge,
   getAcquisitionTargetsData,
   getAnomaliesData,
   getAppTrajectoryDetail,
@@ -234,6 +239,41 @@ export const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: "shipfast_track_precision",
+    description:
+      "V5 Precision Decision Engine for a keyword track: returns 15-month Official Apple Ads popularity trend (accelerating/evergreen/seasonal/declining), US/GB/DE/JP 4-country official SP × missing-locale arbitrage matrix, 0-100 self-built Organic Ranking Difficulty (Top-10 exact title match + newcomer breakout rate), and interactive ASA Paid Acquisition / CPT / Paid CAC / ROAS simulation.",
+    inputSchema: {
+      type: "object",
+      required: ["keyword"],
+      properties: {
+        keyword: { type: "string", description: "Track keyword (e.g. 'decibel meter', 'time card calculator')." },
+        cpt_usd: { type: "number", description: "Optional ASA Tap Bid override (USD)." },
+        tap_to_install_pct: { type: "number", description: "Optional Tap-to-Install conversion rate % (e.g. 52)." },
+        download_to_paid_pct: { type: "number", description: "Optional Download-to-Paid conversion rate % (e.g. 3.0)." },
+        net_ltv_usd: { type: "number", description: "Optional Net Subscriber LTV override (USD)." },
+        country: { type: "string", default: "US" },
+      },
+    },
+  },
+  {
+    name: "shipfast_cross_verify_track",
+    description:
+      "Orthogonal Ground-Truth Cross-Verification for a track's Top-5 competitors: checks Google Play official install brackets (10K+ / 50K+ / 100K+ / 1M+), public Reddit user discussion threads, Google Search Volume/CPC (if DataForSEO configured), and Meta Ad Library / TikTok Creative Center paid-UA signals.",
+    inputSchema: {
+      type: "object",
+      required: ["keyword"],
+      properties: {
+        keyword: { type: "string", description: "Track keyword to cross-verify." },
+        live_probe: {
+          type: "boolean",
+          default: false,
+          description: "If true, actively probes Google Play + Reddit + Meta Ad Library live at the edge and updates D1.",
+        },
+        country: { type: "string", default: "US" },
+      },
+    },
+  },
 ];
 
 export const MCP_RESOURCES = [
@@ -291,7 +331,20 @@ function summarizeTrackConfidence(item) {
   };
 }
 
-async function callMcpTool(name, args = {}, env) {
+export function resolveOpenApiTool(rawName) {
+  const cleaned = String(rawName || "")
+    .trim()
+    .toLowerCase()
+    .replace(/-/g, "_")
+    .replace(/^\/+|\/+$/g, "");
+  if (!cleaned) return null;
+  const withPrefix = cleaned.startsWith("shipfast_") ? cleaned : `shipfast_${cleaned}`;
+  return MCP_TOOLS.find((t) => t.name === cleaned || t.name === withPrefix) || null;
+}
+
+export async function callMcpTool(rawName, args = {}, env) {
+  const resolved = resolveOpenApiTool(rawName);
+  const name = resolved ? resolved.name : String(rawName || "");
   const cc = String(args?.country || env?.DEFAULT_COUNTRY || "US").toUpperCase();
 
   if (name === "shipfast_stats") {
@@ -524,6 +577,57 @@ async function callMcpTool(name, args = {}, env) {
     };
   }
 
+  if (name === "shipfast_track_precision") {
+    const keyword = String(args?.keyword || "").trim();
+    if (!keyword) throw new Error("Missing required parameter: keyword");
+    const detail = await getOpportunityDetailData(env, keyword, cc);
+    if (!detail) throw new Error(`Track '${keyword}' not found in ${cc} database`);
+    const simOverrides = {};
+    if (args?.cpt_usd !== undefined) simOverrides.cptUsd = Number(args.cpt_usd);
+    if (args?.tap_to_install_pct !== undefined) simOverrides.tapToInstallPct = Number(args.tap_to_install_pct);
+    if (args?.download_to_paid_pct !== undefined) simOverrides.downloadToPaidPct = Number(args.download_to_paid_pct);
+    if (args?.net_ltv_usd !== undefined) simOverrides.netLtvUsd = Number(args.net_ltv_usd);
+    const asaEconomics = Object.keys(simOverrides).length > 0
+      ? simulateAsaAcquisitionEconomics(detail, detail.competitors, simOverrides)
+      : detail.asa_economics;
+    return {
+      provenance_contract: PROVENANCE_TIERS,
+      keyword: detail.keyword,
+      category: detail.category,
+      official_asa_popularity: detail.asa_popularity ?? null,
+      asa_15m_trend: detail.asa_trend || null,
+      multi_country_official_arbitrage: detail.multi_country_arbitrage || [],
+      organic_ranking_difficulty: detail.organic_difficulty,
+      asa_acquisition_economics: asaEconomics,
+      external_signals: detail.external_signals || null,
+    };
+  }
+
+  if (name === "shipfast_cross_verify_track") {
+    const keyword = String(args?.keyword || "").trim();
+    if (!keyword) throw new Error("Missing required parameter: keyword");
+    if (args?.live_probe === true) {
+      await crossVerifyTrackAtEdge(env, keyword, cc);
+    }
+    const detail = await getOpportunityDetailData(env, keyword, cc);
+    if (!detail) throw new Error(`Track '${keyword}' not found in ${cc} database`);
+    return {
+      provenance: "orthogonal_multi_platform_ground_truth",
+      keyword: detail.keyword,
+      external_signals: detail.external_signals || null,
+      top5_cross_platform: (detail.competitors || []).slice(0, 5).map((c) => ({
+        rank: c.rank,
+        app_id: c.app_id,
+        name: c.name,
+        seller_name: c.seller_name,
+        ios_rating_count: c.rating_count,
+        ios_modeled_monthly_downloads_mid: c.revenue_estimate?.monthly_downloads_mid || 0,
+        cross_platform: c.cross_platform || null,
+        ad_verify_links: c.ad_verify_links || null,
+      })),
+    };
+  }
+
   throw new Error(`Unknown MCP tool: ${name}`);
 }
 
@@ -654,5 +758,398 @@ export async function handleMcpJsonRpc(message, env) {
         message: String(err?.message || err || "Internal MCP error"),
       },
     };
+  }
+}
+
+const OPENAPI_CORS_HEADERS = {
+  "Content-Type": "application/json; charset=utf-8",
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Accept, Authorization, X-Radar-Admin-Token",
+  "Access-Control-Expose-Headers": "X-Request-Id, X-Auth-Mode, X-Credits-Charged",
+};
+
+function shortToolName(mcpName) {
+  return String(mcpName || "").replace(/^shipfast_/, "");
+}
+
+function sampleQueryForTool(shortName) {
+  const samples = {
+    stats: "?country=US",
+    search_tracks: "?grade=SA&sort=asa_desc&limit=5",
+    inspect_track: "?keyword=time+card+calculator",
+    audit_methodology: "?country=US",
+    anomalies: "?days=30&limit=10",
+    movers: "?days=30&limit=10",
+    acquisitions: "?strategy=all&limit=10",
+    search_apps: "?q=Work+Hours&limit=5",
+    app_trajectory: "?app_id=1468530190&days=30",
+    track_precision: "?keyword=time+card+calculator&cpt_usd=1.35",
+    cross_verify_track: "?keyword=time+card+calculator",
+  };
+  return samples[shortName] || "";
+}
+
+export function coerceToolArgsFromSearchParams(toolDef, searchParams) {
+  const props = toolDef?.inputSchema?.properties || {};
+  const out = {};
+  for (const [k, rawVal] of searchParams.entries()) {
+    if (k === "raw" || k === "unwrap" || k === "pretty") continue;
+    const spec = props[k];
+    if (!spec) {
+      out[k] = rawVal;
+      continue;
+    }
+    if (spec.type === "integer" || spec.type === "number") {
+      const num = Number(rawVal);
+      if (Number.isFinite(num)) out[k] = spec.type === "integer" ? Math.trunc(num) : num;
+    } else if (spec.type === "boolean") {
+      const low = String(rawVal).trim().toLowerCase();
+      if (["1", "true", "yes", "on"].includes(low)) out[k] = true;
+      else if (["0", "false", "no", "off"].includes(low)) out[k] = false;
+    } else {
+      out[k] = rawVal;
+    }
+  }
+  return out;
+}
+
+export function buildOpenApiToolsCatalog(origin) {
+  const cleanOrigin = String(origin || "").replace(/\/+$/, "");
+  return {
+    ok: true,
+    api_version: "v1",
+    architecture: "OPEN_API_HTTP x MCP x CLI x SKILLS",
+    auth_mode: "public_zero_token",
+    token_required: false,
+    credits_charged: 0,
+    server: MCP_SERVER_INFO,
+    endpoints: {
+      tools_catalog: `${cleanOrigin}/api/v1/tools`,
+      batch_rpc: `${cleanOrigin}/api/v1/batch`,
+      openapi_3_1_spec: `${cleanOrigin}/api/openapi.json`,
+      agent_function_kit_openai: `${cleanOrigin}/api/v1/agent-kit?format=openai`,
+      agent_function_kit_anthropic: `${cleanOrigin}/api/v1/agent-kit?format=anthropic`,
+      mcp_jsonrpc: `${cleanOrigin}/api/mcp`,
+    },
+    total_tools: MCP_TOOLS.length,
+    tools: MCP_TOOLS.map((t) => {
+      const sName = shortToolName(t.name);
+      const endpoint = `${cleanOrigin}/api/v1/${sName}`;
+      const qs = sampleQueryForTool(sName);
+      return {
+        tool: sName,
+        mcp_name: t.name,
+        description: t.description,
+        auth_required: false,
+        methods: ["GET", "POST"],
+        endpoint,
+        alias_endpoint: `${cleanOrigin}/api/v1/${t.name}`,
+        required_params: t.inputSchema?.required || [],
+        input_schema: t.inputSchema,
+        curl_get_example: `curl -s "${endpoint}${qs}"`,
+        curl_post_example: `curl -s -X POST "${endpoint}" -H "Content-Type: application/json" -d '{}'`,
+      };
+    }),
+  };
+}
+
+export function buildOpenApi31Spec(origin) {
+  const cleanOrigin = String(origin || "").replace(/\/+$/, "");
+  const paths = {};
+
+  for (const t of MCP_TOOLS) {
+    const sName = shortToolName(t.name);
+    const props = t.inputSchema?.properties || {};
+    const reqSet = new Set(t.inputSchema?.required || []);
+    const queryParams = Object.entries(props).map(([pName, pSpec]) => ({
+      name: pName,
+      in: "query",
+      required: reqSet.has(pName),
+      description: pSpec.description || pName,
+      schema: {
+        type: pSpec.type || "string",
+        ...(pSpec.enum ? { enum: pSpec.enum } : {}),
+        ...(pSpec.default !== undefined ? { default: pSpec.default } : {}),
+      },
+    }));
+
+    paths[`/api/v1/${sName}`] = {
+      get: {
+        operationId: `get_${sName}`,
+        summary: `${sName} (Zero-Token HTTP GET)`,
+        description: t.description,
+        security: [],
+        parameters: queryParams,
+        responses: {
+          "200": {
+            description: "Structured JSON intelligence response with 3-tier provenance",
+            content: { "application/json": { schema: { type: "object" } } },
+          },
+        },
+      },
+      post: {
+        operationId: sName,
+        summary: `${sName} (Zero-Token HTTP POST JSON)`,
+        description: t.description,
+        security: [],
+        requestBody: {
+          required: false,
+          content: {
+            "application/json": {
+              schema: t.inputSchema || { type: "object", properties: {} },
+            },
+          },
+        },
+        responses: {
+          "200": {
+            description: "Structured JSON intelligence response with 3-tier provenance",
+            content: { "application/json": { schema: { type: "object" } } },
+          },
+        },
+      },
+    };
+  }
+
+  return {
+    openapi: "3.1.0",
+    info: {
+      title: "ShipFast iOS Opportunity Radar — Zero-Token Open HTTP API",
+      version: MCP_SERVER_INFO.version,
+      description:
+        "Direct JSON-in / JSON-out HTTP REST interface sharing the exact 11-tool registry with ShipFast MCP. Zero Bearer token and zero credit deduction required for all read & simulation intelligence tools.",
+    },
+    servers: [
+      {
+        url: cleanOrigin,
+        description: "ShipFast Cloudflare Worker Edge (Zero-Token Public Access)",
+      },
+    ],
+    security: [],
+    paths,
+  };
+}
+
+export function buildAgentFunctionKit(origin, format = "openai") {
+  const cleanOrigin = String(origin || "").replace(/\/+$/, "");
+  const fmt = String(format || "openai").toLowerCase();
+  const tools =
+    fmt === "anthropic"
+      ? MCP_TOOLS.map((t) => ({
+          name: shortToolName(t.name),
+          description: t.description,
+          input_schema: t.inputSchema,
+        }))
+      : MCP_TOOLS.map((t) => ({
+          type: "function",
+          function: {
+            name: shortToolName(t.name),
+            description: t.description,
+            parameters: t.inputSchema,
+          },
+        }));
+
+  return {
+    ok: true,
+    format: fmt === "anthropic" ? "anthropic_tools" : "openai_function_calling",
+    auth_mode: "public_zero_token",
+    token_required: false,
+    base_url: `${cleanOrigin}/api/v1`,
+    tools,
+    minimal_executor_js: [
+      `async function callShipFastTool(toolName, args = {}) {`,
+      `  const res = await fetch("${cleanOrigin}/api/v1/" + toolName, {`,
+      `    method: "POST",`,
+      `    headers: { "Content-Type": "application/json" },`,
+      `    body: JSON.stringify(args),`,
+      `  });`,
+      `  return res.json();`,
+      `}`,
+    ].join("\n"),
+  };
+}
+
+function makeRequestId() {
+  return `sf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function openApiJsonResponse(payload, status = 200, requestId = makeRequestId(), pretty = false) {
+  return new Response(JSON.stringify(payload, null, pretty ? 2 : 0), {
+    status,
+    headers: {
+      ...OPENAPI_CORS_HEADERS,
+      "Cache-Control": "no-store",
+      "X-Request-Id": requestId,
+      "X-Auth-Mode": "public-zero-token",
+      "X-Credits-Charged": "0",
+    },
+  });
+}
+
+export async function handleOpenApiHttpRequest(request, env, rawSubPath = "") {
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: OPENAPI_CORS_HEADERS });
+  }
+  const reqId = makeRequestId();
+  const url = new URL(request.url);
+  const origin = url.origin;
+  const pretty = url.searchParams.get("pretty") === "1" || url.searchParams.get("pretty") === "true";
+  const unwrap = url.searchParams.get("raw") === "1" || url.searchParams.get("unwrap") === "1";
+  const subPath = String(rawSubPath || "")
+    .trim()
+    .replace(/^\/+|\/+$/g, "");
+
+  if ((subPath === "" || subPath === "tools") && request.method === "GET") {
+    return openApiJsonResponse(buildOpenApiToolsCatalog(origin), 200, reqId, true);
+  }
+
+  if (subPath === "openapi.json" && request.method === "GET") {
+    return openApiJsonResponse(buildOpenApi31Spec(origin), 200, reqId, true);
+  }
+
+  if ((subPath === "agent-kit" || subPath === "agent_kit") && request.method === "GET") {
+    const fmt = url.searchParams.get("format") || "openai";
+    return openApiJsonResponse(buildAgentFunctionKit(origin, fmt), 200, reqId, true);
+  }
+
+  if (subPath === "batch" && request.method === "POST") {
+    const startedAt = Date.now();
+    const body = await request.json().catch(() => ({}));
+    const calls = Array.isArray(body?.calls) ? body.calls.slice(0, 10) : [];
+    if (calls.length === 0) {
+      return openApiJsonResponse(
+        { ok: false, request_id: reqId, error: "Provide { calls: [{ tool: 'search_tracks', args: {...} }] } (max 10)" },
+        400,
+        reqId,
+        pretty
+      );
+    }
+    const isAdmin = checkWriteAuth(request, env);
+    const results = await Promise.all(
+      calls.map(async (c) => {
+        const tDef = resolveOpenApiTool(c?.tool || c?.name || "");
+        if (!tDef) {
+          return { ok: false, tool: c?.tool || null, error: `Unknown tool: ${c?.tool}` };
+        }
+        try {
+          const safeArgs = { ...(c?.args || c?.arguments || {}) };
+          if (tDef.name === "shipfast_cross_verify_track" && safeArgs.live_probe === true && !isAdmin) {
+            safeArgs.live_probe = false;
+          }
+          const data = await callMcpTool(tDef.name, safeArgs, env);
+          return { ok: true, tool: shortToolName(tDef.name), data };
+        } catch (err) {
+          return { ok: false, tool: shortToolName(tDef.name), error: String(err?.message || err) };
+        }
+      })
+    );
+    return openApiJsonResponse(
+      {
+        ok: true,
+        auth: "public_zero_token",
+        credits: { charged: 0 },
+        request_id: reqId,
+        duration_ms: Date.now() - startedAt,
+        results,
+      },
+      200,
+      reqId,
+      pretty
+    );
+  }
+
+  if (request.method !== "GET" && request.method !== "POST") {
+    return openApiJsonResponse(
+      { ok: false, request_id: reqId, error: `Method ${request.method} not allowed` },
+      405,
+      reqId,
+      pretty
+    );
+  }
+
+  const toolDef = resolveOpenApiTool(subPath === "methodology" ? "audit_methodology" : subPath);
+  if (!toolDef) {
+    return openApiJsonResponse(
+      {
+        ok: false,
+        request_id: reqId,
+        error: `Unknown tool '${subPath}'`,
+        available_tools: MCP_TOOLS.map((t) => shortToolName(t.name)),
+        catalog_url: `${origin}/api/v1/tools`,
+      },
+      404,
+      reqId,
+      true
+    );
+  }
+
+  let bodyArgs = {};
+  if (request.method === "POST") {
+    const rawText = await request.text();
+    if (rawText.trim()) {
+      try {
+        const parsed = JSON.parse(rawText);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          bodyArgs = parsed;
+        }
+      } catch (err) {
+        return openApiJsonResponse(
+          { ok: false, request_id: reqId, error: `Invalid JSON body: ${String(err?.message || err)}` },
+          400,
+          reqId,
+          pretty
+        );
+      }
+    }
+  }
+
+  const queryArgs = coerceToolArgsFromSearchParams(toolDef, url.searchParams);
+  const mergedArgs = { ...queryArgs, ...bodyArgs };
+  const metaNotes = {};
+  if (toolDef.name === "shipfast_cross_verify_track" && mergedArgs.live_probe === true) {
+    if (!checkWriteAuth(request, env)) {
+      mergedArgs.live_probe = false;
+      metaNotes.live_probe_mode = "cached_d1_read_only (pass Authorization: Bearer <RADAR_ADMIN_TOKEN> to trigger live D1 mutation)";
+    }
+  }
+
+  const startedAt = Date.now();
+  try {
+    const data = await callMcpTool(toolDef.name, mergedArgs, env);
+    if (unwrap) {
+      return openApiJsonResponse(data, 200, reqId, pretty);
+    }
+    return openApiJsonResponse(
+      {
+        ok: true,
+        tool: shortToolName(toolDef.name),
+        mcp_tool: toolDef.name,
+        auth: "public_zero_token",
+        credits: { charged: 0 },
+        request_id: reqId,
+        duration_ms: Date.now() - startedAt,
+        ...(Object.keys(metaNotes).length > 0 ? { meta: metaNotes } : {}),
+        data,
+      },
+      200,
+      reqId,
+      pretty
+    );
+  } catch (err) {
+    const msg = String(err?.message || err || "Tool execution failed");
+    const isMissing = /missing required parameter/i.test(msg);
+    const isNotFound = /not found/i.test(msg);
+    const status = isMissing ? 400 : isNotFound ? 404 : 500;
+    return openApiJsonResponse(
+      {
+        ok: false,
+        tool: shortToolName(toolDef.name),
+        request_id: reqId,
+        error: msg,
+      },
+      status,
+      reqId,
+      pretty
+    );
   }
 }

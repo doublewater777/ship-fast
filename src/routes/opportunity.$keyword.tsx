@@ -40,6 +40,7 @@ import {
   CompetitorGrowthStrip,
   TrackReplicabilityBanner,
 } from "@/components/growth-attribution-card";
+import { PrecisionDecisionPanel } from "@/components/precision-decision-panel";
 import { TrackArenaPanel } from "@/components/track-arena-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -48,7 +49,9 @@ import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { RatingHistogram } from "@/components/ui/rating-histogram";
+import { ScoreRing } from "@/components/ui/score-ring";
 import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Slider } from "@/components/ui/slider";
 import { SegmentedTabs } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
@@ -122,19 +125,19 @@ const SIGNAL_META: Record<
   string,
   { text: string; variant: "emerald" | "rose" | "blue" | "violet" | "secondary" }
 > = {
-  rising_velocity: { text: "🚀 新秀黑马", variant: "emerald" },
-  pain_gap: { text: "🔥 痛点缝隙", variant: "rose" },
-  niche_keyword_gap: { text: "🎯 长尾红利", variant: "blue" },
-  localization_arbitrage: { text: "🌍 跨区套利", variant: "violet" },
+  rising_velocity: { text: "新秀黑马", variant: "emerald" },
+  pain_gap: { text: "痛点缝隙", variant: "rose" },
+  niche_keyword_gap: { text: "长尾红利", variant: "blue" },
+  localization_arbitrage: { text: "跨区套利", variant: "violet" },
 };
 
 const PAGE_TABS = [
-  { value: "competitors", label: "竞品画廊与无损档案" },
-  { value: "arena", label: "⚔️ Top-5 同屏攻防与护城河" },
-  { value: "pain_clusters", label: "AI 差评聚类与原声" },
-  { value: "blueprint", label: "🚀 交付蓝图 (ASO+ASA+StoreKit)" },
-  { value: "brief", label: "Cursor 全栈立项包" },
-  { value: "ic_memo", label: "IC 投资尽调备忘录" },
+  { value: "competitors", label: "竞品画廊与档案" },
+  { value: "arena", label: "Top-5 同屏攻防" },
+  { value: "pain_clusters", label: "AI 差评聚类" },
+  { value: "blueprint", label: "交付蓝图 (ASO+ASA+StoreKit)" },
+  { value: "brief", label: "Cursor 立项包" },
+  { value: "ic_memo", label: "IC 投资备忘录" },
 ];
 
 const FEE_MODES = [
@@ -376,20 +379,20 @@ function OpportunityDetailPage() {
   const sigs: string[] = detail?.signal_types || [];
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
+    <div className="terminal-canvas min-h-screen bg-background text-foreground">
       {/* Sticky Venture Header */}
-      <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur">
-        <div className="mx-auto flex h-13 max-w-6xl items-center justify-between gap-3 px-4">
-          <div className="flex items-center gap-2.5 min-w-0">
+      <header className="sticky top-0 z-30 border-b border-border/85 bg-card/85 backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 sm:gap-3 px-3 sm:px-4">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             <Button
               variant="outline"
               size="sm"
               onClick={() => navigate({ to: "/" })}
             >
               <ArrowLeft className="size-3.5" />
-              返回终端
+              <span className="hidden sm:inline">返回终端</span>
             </Button>
-            <Separator orientation="vertical" className="h-5" />
+            <Separator orientation="vertical" className="h-5 hidden sm:block" />
             <div className="min-w-0">
               <div className="truncate text-sm font-semibold tracking-tight">
                 {detail ? detail.keyword : decodedKeyword}
@@ -439,6 +442,7 @@ function OpportunityDetailPage() {
               </Button>
             ) : null}
             <Button
+              variant="emerald"
               size="sm"
               onClick={async () => {
                 if (detail?.cursor_context_markdown) {
@@ -456,8 +460,10 @@ function OpportunityDetailPage() {
 
       <main className="mx-auto max-w-6xl space-y-5 px-4 py-6">
         {loading ? (
-          <div className="flex items-center justify-center py-24 text-muted-foreground">
-            <Loader2 className="size-6 animate-spin" />
+          <div className="space-y-4">
+            <Skeleton className="h-44 w-full rounded-xl" />
+            <Skeleton className="h-36 w-full rounded-xl" />
+            <Skeleton className="h-64 w-full rounded-xl" />
           </div>
         ) : !detail ? (
           <Card>
@@ -475,10 +481,11 @@ function OpportunityDetailPage() {
           </Card>
         ) : (
           <>
-            <DataProvenanceDisclosureBar />
+            <DataProvenanceDisclosureBar compact />
 
             {/* Hero Track Overview */}
-            <Card>
+            <Card className="relative overflow-hidden">
+              <div className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-emerald-500 via-blue-500/70 to-transparent" />
               <CardContent className="p-5 space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="space-y-1.5">
@@ -496,7 +503,7 @@ function OpportunityDetailPage() {
                           title={`100% 采自 Apple Ads 官方接口 (${detail.asa_popularity_source || "apple_ads"}) · 品类 ${detail.asa_genre || "-"} 排名 #${detail.asa_rank_in_genre || "-"}`}
                           className="font-mono text-xs"
                         >
-                          🍏 Apple Ads 官方热度 SP {detail.asa_popularity}/100
+                          Apple Ads 官方热度 SP {detail.asa_popularity}/100
                         </Badge>
                       ) : null}
                     </div>
@@ -526,12 +533,12 @@ function OpportunityDetailPage() {
                   </div>
 
                   <MetricAuditTooltip audit={buildWinScoreAudit(detail)}>
-                    <div className="flex flex-col items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2 text-emerald-700 dark:text-emerald-300">
-                      <span className="font-mono text-2xl font-bold leading-none tabular-nums">
-                        {score.toFixed(1)}
-                      </span>
-                      <span className="mt-1 text-[11px] opacity-85">🧠 AI 胜率总分</span>
-                    </div>
+                    <ScoreRing
+                      score={score}
+                      size={58}
+                      strokeWidth={4}
+                      label="AI 胜率总分"
+                    />
                   </MetricAuditTooltip>
                 </div>
 
@@ -565,6 +572,7 @@ function OpportunityDetailPage() {
                       ariaLabel="真实需求评分"
                       value={Number(bd.demand_25 || 0)}
                       max={25}
+                      indicatorClassName="bg-emerald-500"
                     />
                   </div>
                   <div className="space-y-1.5">
@@ -578,6 +586,7 @@ function OpportunityDetailPage() {
                       ariaLabel="老品痛点评分"
                       value={Number(bd.pain_gap_30 || 0)}
                       max={30}
+                      indicatorClassName="bg-rose-500"
                     />
                   </div>
                   <div className="space-y-1.5">
@@ -591,6 +600,7 @@ function OpportunityDetailPage() {
                       ariaLabel="套利红利评分"
                       value={Number(bd.competition_arbitrage_25 || 0)}
                       max={25}
+                      indicatorClassName="bg-blue-500"
                     />
                   </div>
                   <div className="space-y-1.5">
@@ -604,6 +614,7 @@ function OpportunityDetailPage() {
                       ariaLabel="交付安全评分"
                       value={Number(bd.execution_safety_20 || 0)}
                       max={20}
+                      indicatorClassName="bg-violet-500"
                     />
                   </div>
                 </div>
@@ -634,6 +645,14 @@ function OpportunityDetailPage() {
             {detail.replicability ? (
               <TrackReplicabilityBanner replicability={detail.replicability} />
             ) : null}
+
+            <PrecisionDecisionPanel
+              detail={detail}
+              competitors={liveCompetitors}
+              authHeaders={authHeaders}
+              onRequireAdminToken={() => setTokenDialogOpen(true)}
+              onReloadDetail={reloadDetail}
+            />
 
             {/* Interactive Market TAM + Venture Unit Economics + Acquire.com Exit Valuation */}
             <Card>
@@ -750,9 +769,61 @@ function OpportunityDetailPage() {
                   ) : null}
                 </div>
 
-                {/* 3 Venture Capture & Exit Valuation Scenarios Table */}
+                {/* 3 Venture Capture & Exit Valuation Scenarios (Mobile Cards + Desktop Table) */}
                 {ventureThesis ? (
-                  <div className="overflow-x-auto rounded-lg border border-border">
+                  <>
+                    <div className="space-y-2 md:hidden">
+                      {ventureThesis.scenarios.map((s: any, idx: number) => (
+                        <div
+                          key={`mob-${s.key}`}
+                          className={cn(
+                            "rounded-xl border p-3 space-y-2",
+                            idx === 1
+                              ? "border-emerald-500/35 bg-emerald-500/[0.06]"
+                              : "border-border bg-background/60"
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold">
+                              {s.name}
+                            </span>
+                            {idx === 1 ? (
+                              <Badge variant="emerald" className="text-[10px]">
+                                主推基准
+                              </Badge>
+                            ) : null}
+                          </div>
+                          <div className="grid grid-cols-3 gap-2 font-mono text-xs tabular-nums">
+                            <div>
+                              <div className="font-sans text-[10px] text-muted-foreground">
+                                稳态 Net MRR
+                              </div>
+                              <div className="font-bold text-emerald-600 dark:text-emerald-400">
+                                {formatCompactUsd(s.net_mrr_usd)}/m
+                              </div>
+                            </div>
+                            <div>
+                              <div className="font-sans text-[10px] text-muted-foreground">
+                                净年化 ARR
+                              </div>
+                              <div className="font-semibold">
+                                {formatCompactUsd(s.net_arr_usd)}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="font-sans text-[10px] text-muted-foreground">
+                                4.2x 退出估值
+                              </div>
+                              <div className="font-bold text-foreground">
+                                {formatCompactUsd(s.exit_valuation_usd)}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="hidden md:block overflow-x-auto rounded-lg border border-border">
                     <table className="w-full border-collapse text-left text-xs">
                       <thead>
                         <tr className="border-b border-border bg-muted/40 text-[11px] text-muted-foreground">
@@ -811,6 +882,7 @@ function OpportunityDetailPage() {
                       </tbody>
                     </table>
                   </div>
+                  </>
                 ) : null}
 
                 {/* Multi-Locale Arbitrage Strip */}

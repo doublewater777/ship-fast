@@ -40,6 +40,9 @@ MIGRATION_OPT_SQL = os.path.join(
 MIGRATION_CDC_SQL = os.path.join(
     REPO_ROOT, "cloudflare", "migrations", "0004_system_cdc_and_anomalies.sql"
 )
+MIGRATION_V5_SQL = os.path.join(
+    REPO_ROOT, "cloudflare", "migrations", "0005_precision_and_orthogonal_signals.sql"
+)
 WRANGLER_TOML = os.path.join(REPO_ROOT, "wrangler.toml")
 
 
@@ -98,6 +101,7 @@ def load_source_payload(src_path: str) -> dict[str, tuple[list[str], list[tuple]
             "has_raw_hints", "has_raw_search", "r2_hints_key", "r2_search_key",
             "asa_popularity", "asa_popularity_in_genre", "asa_rank_in_genre",
             "asa_genre", "asa_popularity_source", "asa_fetched_at",
+            "asa_trend_json", "asa_multi_country_json", "external_signals_json",
             "updated_at", "completed_at",
         ]
         kt_tuples = []
@@ -118,6 +122,9 @@ def load_source_payload(src_path: str) -> dict[str, tuple[list[str], list[tuple]
                 "asa_genre",
                 "asa_popularity_source",
                 "asa_fetched_at",
+                "asa_trend_json",
+                "asa_multi_country_json",
+                "external_signals_json",
             ):
                 if asa_col not in src_kt_cols:
                     d[asa_col] = None
@@ -147,6 +154,7 @@ def load_source_payload(src_path: str) -> dict[str, tuple[list[str], list[tuple]
             "low_star_sample_count", "best_chart_rank", "best_chart_type",
             "has_raw_lookup", "has_raw_chart", "has_raw_web",
             "r2_lookup_key", "r2_chart_key", "r2_web_key",
+            "cross_platform_json",
             "deep_fetched_at", "web_fetched_at", "updated_at",
         ]
         app_tuples = []
@@ -239,7 +247,7 @@ def load_source_payload(src_path: str) -> dict[str, tuple[list[str], list[tuple]
 
 
 def apply_asa_migration_idempotent(conn: sqlite3.Connection) -> None:
-    for mig_path in (MIGRATION_ASA_SQL, MIGRATION_OPT_SQL, MIGRATION_CDC_SQL):
+    for mig_path in (MIGRATION_ASA_SQL, MIGRATION_OPT_SQL, MIGRATION_CDC_SQL, MIGRATION_V5_SQL):
         if not os.path.exists(mig_path):
             continue
         mig_sql = open(mig_path, encoding="utf-8").read()

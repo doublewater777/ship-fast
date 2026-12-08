@@ -19,6 +19,7 @@ import { Route as ApiEmpiresRouteImport } from './routes/api/empires'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
 import { Route as ApiMcpRouteImport } from './routes/api/mcp'
 import { Route as ApiMoversRouteImport } from './routes/api/movers'
+import { Route as ApiOpenapiDotjsonRouteImport } from './routes/api/openapi[.]json'
 import { Route as ApiOpportunitiesRouteImport } from './routes/api/opportunities'
 import { Route as ApiOpportunityRouteImport } from './routes/api/opportunity'
 import { Route as ApiStatsRouteImport } from './routes/api/stats'
@@ -27,6 +28,8 @@ import { Route as OpportunityKeywordRouteImport } from './routes/opportunity.$ke
 import { Route as ApiRawSplatRouteImport } from './routes/api/raw.$'
 import { Route as ApiScanTriggerRouteImport } from './routes/api/scan.trigger'
 import { Route as ApiSyncBatchRouteImport } from './routes/api/sync.batch'
+import { Route as ApiV1IndexRouteImport } from './routes/api/v1.index'
+import { Route as ApiV1SplatRouteImport } from './routes/api/v1.$'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -78,6 +81,11 @@ const ApiMoversRoute = ApiMoversRouteImport.update({
   path: '/api/movers',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiOpenapiDotjsonRoute = ApiOpenapiDotjsonRouteImport.update({
+  id: '/api/openapi.json',
+  path: '/api/openapi.json',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiOpportunitiesRoute = ApiOpportunitiesRouteImport.update({
   id: '/api/opportunities',
   path: '/api/opportunities',
@@ -118,6 +126,16 @@ const ApiSyncBatchRoute = ApiSyncBatchRouteImport.update({
   path: '/api/sync/batch',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiV1IndexRoute = ApiV1IndexRouteImport.update({
+  id: '/api/v1/',
+  path: '/api/v1/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiV1SplatRoute = ApiV1SplatRouteImport.update({
+  id: '/api/v1/$',
+  path: '/api/v1/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -130,6 +148,7 @@ export interface FileRoutesByFullPath {
   '/api/health': typeof ApiHealthRoute
   '/api/mcp': typeof ApiMcpRoute
   '/api/movers': typeof ApiMoversRoute
+  '/api/openapi.json': typeof ApiOpenapiDotjsonRoute
   '/api/opportunities': typeof ApiOpportunitiesRoute
   '/api/opportunity': typeof ApiOpportunityRoute
   '/api/stats': typeof ApiStatsRoute
@@ -138,6 +157,8 @@ export interface FileRoutesByFullPath {
   '/api/raw/$': typeof ApiRawSplatRoute
   '/api/scan/trigger': typeof ApiScanTriggerRoute
   '/api/sync/batch': typeof ApiSyncBatchRoute
+  '/api/v1/$': typeof ApiV1SplatRoute
+  '/api/v1/': typeof ApiV1IndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -150,6 +171,7 @@ export interface FileRoutesByTo {
   '/api/health': typeof ApiHealthRoute
   '/api/mcp': typeof ApiMcpRoute
   '/api/movers': typeof ApiMoversRoute
+  '/api/openapi.json': typeof ApiOpenapiDotjsonRoute
   '/api/opportunities': typeof ApiOpportunitiesRoute
   '/api/opportunity': typeof ApiOpportunityRoute
   '/api/stats': typeof ApiStatsRoute
@@ -158,6 +180,8 @@ export interface FileRoutesByTo {
   '/api/raw/$': typeof ApiRawSplatRoute
   '/api/scan/trigger': typeof ApiScanTriggerRoute
   '/api/sync/batch': typeof ApiSyncBatchRoute
+  '/api/v1/$': typeof ApiV1SplatRoute
+  '/api/v1': typeof ApiV1IndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -171,6 +195,7 @@ export interface FileRoutesById {
   '/api/health': typeof ApiHealthRoute
   '/api/mcp': typeof ApiMcpRoute
   '/api/movers': typeof ApiMoversRoute
+  '/api/openapi.json': typeof ApiOpenapiDotjsonRoute
   '/api/opportunities': typeof ApiOpportunitiesRoute
   '/api/opportunity': typeof ApiOpportunityRoute
   '/api/stats': typeof ApiStatsRoute
@@ -179,6 +204,8 @@ export interface FileRoutesById {
   '/api/raw/$': typeof ApiRawSplatRoute
   '/api/scan/trigger': typeof ApiScanTriggerRoute
   '/api/sync/batch': typeof ApiSyncBatchRoute
+  '/api/v1/$': typeof ApiV1SplatRoute
+  '/api/v1/': typeof ApiV1IndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -193,6 +220,7 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/api/mcp'
     | '/api/movers'
+    | '/api/openapi.json'
     | '/api/opportunities'
     | '/api/opportunity'
     | '/api/stats'
@@ -201,6 +229,8 @@ export interface FileRouteTypes {
     | '/api/raw/$'
     | '/api/scan/trigger'
     | '/api/sync/batch'
+    | '/api/v1/$'
+    | '/api/v1/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -213,6 +243,7 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/api/mcp'
     | '/api/movers'
+    | '/api/openapi.json'
     | '/api/opportunities'
     | '/api/opportunity'
     | '/api/stats'
@@ -221,6 +252,8 @@ export interface FileRouteTypes {
     | '/api/raw/$'
     | '/api/scan/trigger'
     | '/api/sync/batch'
+    | '/api/v1/$'
+    | '/api/v1'
   id:
     | '__root__'
     | '/'
@@ -233,6 +266,7 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/api/mcp'
     | '/api/movers'
+    | '/api/openapi.json'
     | '/api/opportunities'
     | '/api/opportunity'
     | '/api/stats'
@@ -241,6 +275,8 @@ export interface FileRouteTypes {
     | '/api/raw/$'
     | '/api/scan/trigger'
     | '/api/sync/batch'
+    | '/api/v1/$'
+    | '/api/v1/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -254,6 +290,7 @@ export interface RootRouteChildren {
   ApiHealthRoute: typeof ApiHealthRoute
   ApiMcpRoute: typeof ApiMcpRoute
   ApiMoversRoute: typeof ApiMoversRoute
+  ApiOpenapiDotjsonRoute: typeof ApiOpenapiDotjsonRoute
   ApiOpportunitiesRoute: typeof ApiOpportunitiesRoute
   ApiOpportunityRoute: typeof ApiOpportunityRoute
   ApiStatsRoute: typeof ApiStatsRoute
@@ -262,6 +299,8 @@ export interface RootRouteChildren {
   ApiRawSplatRoute: typeof ApiRawSplatRoute
   ApiScanTriggerRoute: typeof ApiScanTriggerRoute
   ApiSyncBatchRoute: typeof ApiSyncBatchRoute
+  ApiV1SplatRoute: typeof ApiV1SplatRoute
+  ApiV1IndexRoute: typeof ApiV1IndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -336,6 +375,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiMoversRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/openapi.json': {
+      id: '/api/openapi.json'
+      path: '/api/openapi.json'
+      fullPath: '/api/openapi.json'
+      preLoaderRoute: typeof ApiOpenapiDotjsonRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/opportunities': {
       id: '/api/opportunities'
       path: '/api/opportunities'
@@ -392,6 +438,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiSyncBatchRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/v1/': {
+      id: '/api/v1/'
+      path: '/api/v1'
+      fullPath: '/api/v1/'
+      preLoaderRoute: typeof ApiV1IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/v1/$': {
+      id: '/api/v1/$'
+      path: '/api/v1/$'
+      fullPath: '/api/v1/$'
+      preLoaderRoute: typeof ApiV1SplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -406,6 +466,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiHealthRoute: ApiHealthRoute,
   ApiMcpRoute: ApiMcpRoute,
   ApiMoversRoute: ApiMoversRoute,
+  ApiOpenapiDotjsonRoute: ApiOpenapiDotjsonRoute,
   ApiOpportunitiesRoute: ApiOpportunitiesRoute,
   ApiOpportunityRoute: ApiOpportunityRoute,
   ApiStatsRoute: ApiStatsRoute,
@@ -414,6 +475,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiRawSplatRoute: ApiRawSplatRoute,
   ApiScanTriggerRoute: ApiScanTriggerRoute,
   ApiSyncBatchRoute: ApiSyncBatchRoute,
+  ApiV1SplatRoute: ApiV1SplatRoute,
+  ApiV1IndexRoute: ApiV1IndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

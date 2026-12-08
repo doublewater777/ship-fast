@@ -53,6 +53,7 @@ KT_COLS = [
     "opportunity_score", "score_breakdown_json",
     "asa_popularity", "asa_popularity_in_genre", "asa_rank_in_genre",
     "asa_genre", "asa_popularity_source", "asa_fetched_at",
+    "asa_trend_json", "asa_multi_country_json", "external_signals_json",
     "has_raw_hints", "has_raw_search", "r2_hints_key", "r2_search_key",
     "updated_at", "completed_at",
 ]
@@ -80,6 +81,7 @@ APP_COLS = [
     "low_star_sample_count", "best_chart_rank", "best_chart_type",
     "has_raw_lookup", "has_raw_chart", "has_raw_web",
     "r2_lookup_key", "r2_chart_key", "r2_web_key",
+    "cross_platform_json",
     "deep_fetched_at", "web_fetched_at", "updated_at",
 ]
 
@@ -419,10 +421,15 @@ def post_sync_batch(
 
 
 def detect_wrangler_auth_flags() -> List[str]:
+    dotenv = load_dotenv_dict()
     home_dir = os.environ.get("HOME", "")
     pref_dir = os.path.join(home_dir, "Library", "Preferences", ".wrangler")
     oauth_cfg = os.path.join(pref_dir, "config", "default.toml")
-    if os.environ.get("CLOUDFLARE_API_TOKEN") or os.path.exists(oauth_cfg):
+    if (
+        os.environ.get("CLOUDFLARE_API_TOKEN")
+        or dotenv.get("CLOUDFLARE_API_TOKEN")
+        or os.path.exists(oauth_cfg)
+    ):
         return []
     return ["--temporary"]
 
@@ -430,6 +437,9 @@ def detect_wrangler_auth_flags() -> List[str]:
 def push_delta_via_wrangler_d1(d1_batches: Dict[str, List[Dict[str, Any]]]) -> int:
     """Coalesce delta rows into <=1.5MB SQL batch files and execute via Wrangler D1 API."""
     env = os.environ.copy()
+    for k, v in load_dotenv_dict().items():
+        if k and v and k not in env:
+            env[k] = v
     env["PATH"] = f"/opt/homebrew/bin:/usr/local/bin:{env.get('PATH', '')}"
     extra_flags = detect_wrangler_auth_flags()
 

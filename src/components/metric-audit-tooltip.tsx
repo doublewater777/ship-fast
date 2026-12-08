@@ -85,22 +85,25 @@ function formatCapturedDate(raw?: string | null) {
 
 const TIER_STYLES: Record<
   ProvenanceTier,
-  { badge: string; label: string }
+  { badge: string; dot: string; label: string }
 > = {
   official: {
     badge:
-      "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-    label: "🍏 苹果官方实测",
+      "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+    dot: "bg-emerald-500",
+    label: "苹果官方实测",
   },
   ai: {
     badge:
-      "border-violet-500/35 bg-violet-500/10 text-violet-700 dark:text-violet-300",
-    label: "🧠 规则/AI 推演",
+      "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300",
+    dot: "bg-violet-500",
+    label: "规则 / AI 推演",
   },
   estimated: {
     badge:
       "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300",
-    label: "📐 财务模型估算",
+    dot: "bg-amber-500",
+    label: "财务模型估算",
   },
 };
 
@@ -182,10 +185,11 @@ export function MetricAuditTooltip({
               <div className="flex flex-wrap items-center gap-1.5">
                 <span
                   className={cn(
-                    "inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-medium",
+                    "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium",
                     tierMeta.badge
                   )}
                 >
+                  <span className={cn("size-1.5 rounded-full shrink-0", tierMeta.dot)} />
                   {tierMeta.label}
                 </span>
                 <span

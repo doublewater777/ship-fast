@@ -8,10 +8,12 @@ import {
   MCP_SERVER_INFO,
   MCP_TOOLS,
   handleMcpJsonRpc,
+  handleOpenApiHttpRequest,
 } from "../src/lib/mcp-server.js";
 import {
   captureSnapshotsAtEdge,
   checkWriteAuth,
+  crossVerifyTrackAtEdge,
   enrichKeywordAtEdge,
   getAcquisitionTargetsData,
   getAnomaliesData,
@@ -40,6 +42,15 @@ export default {
     const country = (url.searchParams.get("country") || env.DEFAULT_COUNTRY || "US").toUpperCase();
 
     try {
+      if (path === "/api/openapi.json") {
+        return handleOpenApiHttpRequest(request, env, "openapi.json");
+      }
+      if (path === "/api/v1" || path === "/api/v1/") {
+        return handleOpenApiHttpRequest(request, env, "tools");
+      }
+      if (path.startsWith("/api/v1/")) {
+        return handleOpenApiHttpRequest(request, env, path.slice("/api/v1/".length));
+      }
       if (path === "/api/mcp" && request.method === "GET") {
         return jsonResponse({
           ok: true,
@@ -47,6 +58,14 @@ export default {
           protocolVersion: MCP_PROTOCOL_VERSION,
           serverInfo: MCP_SERVER_INFO,
           endpoint: `${url.origin}/api/mcp`,
+          http_open_api: {
+            auth_mode: "public_zero_token",
+            token_required: false,
+            base_url: `${url.origin}/api/v1`,
+            tools_catalog_url: `${url.origin}/api/v1/tools`,
+            openapi_spec_url: `${url.origin}/api/openapi.json`,
+            agent_kit_url: `${url.origin}/api/v1/agent-kit?format=openai`,
+          },
           tools: MCP_TOOLS.map((t) => ({ name: t.name, description: t.description })),
           resources: MCP_RESOURCES,
         });
@@ -200,6 +219,9 @@ export default {
         let p;
         if (mode === "enrich_keyword" && body.keyword) {
           p = enrichKeywordAtEdge(env, body.keyword, country);
+        } else if (mode === "cross_verify_track" && body.keyword) {
+          const out = await crossVerifyTrackAtEdge(env, body.keyword, country);
+          return jsonResponse({ started: true, is_running: false, result: out });
         } else if ((mode === "snapshot_app" || mode === "ingest_app") && body.app_id) {
           p = refreshSingleAppSnapshotAtEdge(env, String(body.app_id), country);
         } else if (mode === "asa_popularity") {
